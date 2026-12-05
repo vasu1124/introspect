@@ -49,7 +49,7 @@ jobs:
       contents: read
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@v2.21.1
+      uses: step-security/harden-runner@v2.24.0
       with:
         egress-policy: audit
 
@@ -59,7 +59,10 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v6
       with:
-        go-version-file: go.mod
+        # Latest 1.27.x patch release (go.mod only states the minimum version),
+        # so govulncheck does not flag standard-library bugs that are already fixed.
+        go-version: "1.27.x"
+        check-latest: true
 
     - name: go vet
       run: go vet ./...
@@ -85,7 +88,7 @@ jobs:
 
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@v2.21.1
+      uses: step-security/harden-runner@v2.24.0
       with:
         egress-policy: audit
 
