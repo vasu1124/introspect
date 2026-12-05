@@ -49,7 +49,7 @@ jobs:
       contents: read
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@v2.21.1
+      uses: step-security/harden-runner@v2.24.0
       with:
         egress-policy: audit
 
@@ -85,7 +85,7 @@ jobs:
 
     steps:
     - name: Harden Runner
-      uses: step-security/harden-runner@v2.21.1
+      uses: step-security/harden-runner@v2.24.0
       with:
         egress-policy: audit
 
