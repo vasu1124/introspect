@@ -53,7 +53,6 @@ SPDX-License-Identifier: Apache-2.0
               kubectx
               tilt
               kubebuilder
-              skaffold
               delve
               ctlptl
               cue

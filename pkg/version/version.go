@@ -1,3 +1,8 @@
+// Package version reports which build of introspect is running.
+//
+// gitVersion is bumped by release-please. The other values come from the Go
+// toolchain's embedded VCS info, or from -ldflags "-X ..." at build time
+// (see the Dockerfile).
 package version
 
 import (
@@ -23,20 +28,21 @@ var (
 	Flag bool
 )
 
-// GetPatchVersion returns the patch version.
+// GetPatchVersion returns the patch number of gitVersion, e.g. 2 for "1.3.2"
+// or "1.3.2-dirty". It returns 0 if there is no patch number.
 func GetPatchVersion() int {
-	var version = strings.Split(gitVersion, ".")
-	if len(version) >= 2 {
-		patch, _ := strconv.Atoi(version[2])
-		return patch
+	parts := strings.Split(gitVersion, ".")
+	if len(parts) < 3 {
+		return 0
 	}
-
-	return 0
+	patch, _, _ := strings.Cut(parts[2], "-") // drop suffixes like "-dirty"
+	n, _ := strconv.Atoi(patch)
+	return n
 }
 
 func init() {
-	info, ok := debug.ReadBuildInfo()
-	if ok {
+	// Only use the toolchain's VCS info if -ldflags did not already set a commit.
+	if info, ok := debug.ReadBuildInfo(); ok && gitCommit == "dev" {
 		modified := false
 		for _, setting := range info.Settings {
 			switch setting.Key {
@@ -54,19 +60,16 @@ func init() {
 			gitTreeState = "dirty"
 		}
 	}
-	version := strings.Split(gitVersion, ".")
-	if len(version) >= 2 {
-		gitMajor = version[0]
-		gitMinor = version[1]
+	if parts := strings.Split(gitVersion, "."); len(parts) >= 2 {
+		gitMajor = parts[0]
+		gitMinor = parts[1]
 	}
 	Version = gitVersion
-	// Update exported variables
 	Flag = GetPatchVersion()%2 == 0
 }
 
 // Get returns the overall codebase version. It's for detecting
 // what code a binary was built from.
-// These variables typically come from -ldflags or ReadBuildInfo() settings
 func Get() apimachineryversion.Info {
 	return apimachineryversion.Info{
 		Major:        gitMajor,

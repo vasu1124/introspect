@@ -13,11 +13,12 @@ BINARY:=introspect
 
 gitVersion:=$(shell git describe --tags --always --dirty --abbrev=0 2>/dev/null || echo "0.0.0-dev")
 gitCommit:=$(shell git rev-parse --verify HEAD)
-gitRefs:=$(shell git symbolic-ref HEAD)
-gitTreeState=$(shell [ -z git status --porcelain 2>/dev/null ] && echo clean || echo dirty)
-buildDate:=$(shell date --rfc-3339=seconds | sed 's/ /T/')
+gitTreeState:=$(shell test -z "$$(git status --porcelain 2>/dev/null)" && echo clean || echo dirty)
+buildDate:=$(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-LDFLAGS=
+# Stamp build info into pkg/version (the version number itself comes from the source).
+VERSION_PKG:=github.com/vasu1124/introspect/pkg/version
+LDFLAGS=-ldflags "-X $(VERSION_PKG).gitCommit=$(gitCommit) -X $(VERSION_PKG).gitTreeState=$(gitTreeState) -X $(VERSION_PKG).buildDate=$(buildDate)"
 
 # Build the project
 ifeq ($(shell uname -s), Darwin)
@@ -47,17 +48,24 @@ generate:
 	cd pkg/operator/useless; make generate
 
 # Run go fmt against code
+.PHONY: fmt
 fmt:
 	go fmt ./...
 
 # Run go vet against code
+.PHONY: vet
 vet:
 	go vet ./...
 
-# Run tests
+# Run tests with the race detector (finds unsynchronized shared state)
 .PHONY: test
-test: generate fmt vet manifests
-	go test ./... -coverprofile cover.out
+test: fmt vet
+	go test -race ./... -coverprofile cover.out
+
+# Check dependencies for known vulnerabilities
+.PHONY: vulncheck
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 
 ${GOPATH}/bin/cfssl:
@@ -86,13 +94,11 @@ endif
 build: ${SOURCES}
 	docker build \
 		--tag ${OCI}/${ORG}/introspect:${gitVersion} \
-		--build-arg gitVersion=${gitVersion} \
 		--build-arg gitCommit=${gitCommit} \
 		--build-arg gitTreeState=${gitTreeState} \
 		--file Dockerfile \
 		.
 	docker image inspect ${OCI}/${ORG}/introspect:${gitVersion}
-#	docker manifest inspect ${OCI}/${ORG}/introspect:${gitVersion}
 
 .PHONY: buildx
 buildx: ${SOURCES}
@@ -100,7 +106,6 @@ buildx: ${SOURCES}
 		--output "type=image,push=false" \
 		--platform ${DOCKER_TARGET_PLATFORM} \
 		--tag ${OCI}/${ORG}/introspect:${gitVersion} \
-		--build-arg gitVersion=${gitVersion} \
 		--build-arg gitCommit=${gitCommit} \
 		--build-arg gitTreeState=${gitTreeState} \
 		--file Dockerfile \
@@ -151,54 +156,6 @@ kubernetes/k8s-visualizer:
 	git clone https://github.com/vasu1124/k8s-visualizer.git kubernetes/k8s-visualizer
 	echo ./hack/kube-proxy.sh or kubectl proxy --www=./kubernetes/k8s-visualizer/src -p 8001
 	echo open browser with http://localhost:8001/static/
-
-################################################################################
-# OCM
-
-# ocm/.gen/introspect/introspect-helm-${gitVersion}.tgz:
-# 	mkdir -p ocm/.gen/introspect/
-# 	helm package ./kubernetes/helm/introspect/ --app-version ${gitVersion} --version ${gitVersion} -d ocm/.gen/introspect
-# #	helm push ocm/.gen/introspect/introspect-helm-${gitVersion}.tgz oci://${OCI}/${ORG}/helm
-
-# ocm/.gen/etcd/etcd-${ETCD_CHART}.tgz:
-# 	mkdir -p ocm/.gen/etcd/
-# 	helm pull etcd -d ocm/.gen/etcd --version ${ETCD_CHART} --repo https://groundhog2k.github.io/helm-charts
-# #	helm push ocm/.gen/etcd/etcd-${ETCD_CHART}.tgz oci://${OCI}/${ORG}/helm
-
-# .PHONY: helm
-# helm: ocm/.gen/introspect/introspect-helm-${gitVersion}.tgz ocm/.gen/etcd/etcd-${ETCD_CHART}.tgz
-
-# #.PHONY: ./ocm/.gen/dynamic.yaml
-# .ONESHELL:
-# ./ocm/.gen/dynamic.yaml: .env
-# 	-mkdir -p ocm/.gen
-# 	cat <<- EOF >$@
-# 		$$(cat .env | sed -e "s/\(\w*\)=/\1: /g")
-# 		INTROSPECT_VERSION: ${gitVersion}
-# 		INTROSPECT_COMMIT: ${gitCommit}
-# 		INTROSPECT_REF: ${gitRefs}
-# 	EOF
-# 	cat ./ocm/.gen/dynamic.yaml
-
-# .PHONY: ocm
-# ocm: helm ./ocm/.gen/dynamic.yaml ./ocm/introspect/component.yaml ./ocm/etcd/component.yaml ./ocm/app-introspect/component.yaml
-# 	ocm cv add -cf -F ./ocm/.gen/ctf ./ocm/introspect/component.yaml  \
-# 		--settings ./ocm/introspect/settings.yaml \
-# 		--settings ./ocm/.gen/dynamic.yaml
-# 	ocm cv add     -F ./ocm/.gen/ctf ./ocm/etcd/component.yaml        \
-# 		--settings ./ocm/etcd/settings.yaml \
-# 		--settings ./ocm/.gen/dynamic.yaml 
-# 	ocm cv add     -F ./ocm/.gen/ctf ./ocm/app-introspect/component.yaml \
-# 		--settings ./ocm/app-introspect/settings.yaml \
-# 		--settings ./ocm/.gen/dynamic.yaml 
-
-# .PHONY: ctf-push
-# ctf-push: ocm
-# 	ocm transfer ctf ./ocm/.gen/ctf ${OCI}/${ORG}/ocm --overwrite
-
-# openssl genpkey -out mysign.key -algorithm RSA
-# openssl rsa -in private.key -outform PEM -pubout -out mysign.pub
-# component-cli ca signature sign rsa ghcr.io/vasu1124/ocm github.com/vasu1124/app-introspect 1.0.0  --upload-base-url ghcr.io/vasu1124/ocmtest --recursive --signature-name mysign --private-key mysign.key
 
 ################################################################################
 # K8s Cluster

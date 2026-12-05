@@ -1,8 +1,15 @@
+// Package validate is a Kubernetes validating admission webhook.
+//
+// The API server sends every new pod to POST /validate (see
+// kubernetes/introspect/introspect-validatingwh.yaml). The pod is allowed
+// only if every container image matches a regular expression, which you can
+// change in the UI at /validate.
 package validate
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sync"
@@ -10,157 +17,163 @@ import (
 	"github.com/vasu1124/introspect/pkg/assets"
 	"github.com/vasu1124/introspect/pkg/handler"
 	"github.com/vasu1124/introspect/pkg/logger"
-	"github.com/vasu1124/introspect/pkg/version"
 	admission "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// Handler implements server.Handler for the validate endpoint.
+// maxReviews is how many recent admission decisions the UI shows.
+const maxReviews = 20
+
+// Review is one admission decision, as shown in the UI.
+type Review struct {
+	UID       string
+	Namespace string
+	Name      string
+	Allowed   bool
+}
+
+// Handler implements handler.Handler for the validate endpoint.
 type Handler struct {
-	mu               sync.RWMutex
-	admissionReviews map[types.UID]*admission.AdmissionReview
-	regexp           string
+	mu      sync.RWMutex
+	pattern *regexp.Regexp // compiled once, when it is set
+	reviews []Review       // newest first
 }
 
-// New creates a new validate handler.
+// New creates a new validate handler that allows every image.
 func New() *Handler {
-	return &Handler{
-		admissionReviews: make(map[types.UID]*admission.AdmissionReview),
-		regexp:           ".*",
-	}
+	return &Handler{pattern: regexp.MustCompile(".*")}
 }
 
-// Name implements server.Handler.
+// Name implements handler.Handler.
 func (h *Handler) Name() string {
 	return "validate"
 }
 
-// RegisterRoutes implements server.Handler.
+// RegisterRoutes implements handler.Handler.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, ctx context.Context) {
-	mux.HandleFunc("/validate", h.ServeHTTP)
+	mux.HandleFunc("GET /validate", h.showUI)
+	mux.HandleFunc("POST /validate/regexp", h.setRegexp)
+	mux.HandleFunc("POST /validate", h.admit) // called by the Kubernetes API server
 	logger.Log.Info("[validate] registered /validate")
 }
 
-// ServeHTTP handles both the webhook and the UI.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.UserAgent() != "kube-apiserver-admission" {
-		h.userUI(w, r)
-	} else {
-		h.validate(w, r)
-	}
+// --- UI ---
+
+func (h *Handler) showUI(w http.ResponseWriter, r *http.Request) {
+	h.render(w, http.StatusOK, "")
 }
 
-func (h *Handler) userUI(w http.ResponseWriter, r *http.Request) {
-	logger.Log.Info("[validate] rendering ui")
-
-	h.mu.RLock()
-	regexp := h.regexp
-	h.mu.RUnlock()
-
-	if r.Method == "POST" {
-		err := r.ParseForm()
-		if err != nil {
-			logger.Log.Error(err, "[validate] error parsing form")
-		}
-		if r.Form["Regexp"] != nil {
-			h.mu.Lock()
-			h.regexp = r.Form["Regexp"][0]
-			h.mu.Unlock()
-			logger.Log.Info("[validate] setting Regexp", "RegExp", h.regexp)
-		}
+func (h *Handler) setRegexp(w http.ResponseWriter, r *http.Request) {
+	expr := r.FormValue("Regexp")
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		// Show the error on the page; keep the old pattern.
+		h.render(w, http.StatusBadRequest, fmt.Sprintf("invalid regular expression: %v", err))
+		return
 	}
 
+	h.mu.Lock()
+	h.pattern = re
+	h.mu.Unlock()
+	logger.Log.Info("[validate] pattern updated", "regexp", expr)
+
+	http.Redirect(w, r, "/validate", http.StatusSeeOther)
+}
+
+func (h *Handler) render(w http.ResponseWriter, status int, errMsg string) {
+	h.mu.RLock()
 	data := struct {
 		assets.CommonData
-		Regexp string
+		Regexp  string
+		Reviews []Review
+		Error   string
 	}{
-		CommonData: assets.CommonData{Version: version.Version, Flag: version.Flag},
-		Regexp:     regexp,
+		CommonData: assets.Common(),
+		Regexp:     h.pattern.String(),
+		Reviews:    append([]Review(nil), h.reviews...), // copy while locked
+		Error:      errMsg,
 	}
+	h.mu.RUnlock()
 
+	w.WriteHeader(status)
 	if err := assets.ExecuteTemplate(w, "validate.html", data); err != nil {
 		logger.Log.Error(err, "[validate] executing template")
 	}
 }
 
-func (h *Handler) validate(w http.ResponseWriter, r *http.Request) {
-	logger.Log.Info("[validate] rendering webhook")
+// --- Webhook ---
 
-	ar := new(admission.AdmissionReview)
-	err := json.NewDecoder(r.Body).Decode(ar)
-	if err != nil {
-		logger.Log.Error(err, "[validate] error decoding")
-		h.handleError(w, nil, err)
+// admit decodes an AdmissionReview, decides, and sends the review back with
+// a Response filled in. Errors are answered with "denied" and a message;
+// the webhook must always reply with a valid AdmissionReview.
+func (h *Handler) admit(w http.ResponseWriter, r *http.Request) {
+	review := &admission.AdmissionReview{}
+	if err := json.NewDecoder(r.Body).Decode(review); err != nil || review.Request == nil {
+		logger.Log.Error(err, "[validate] cannot decode AdmissionReview")
+		writeReview(w, deny("", "cannot decode AdmissionReview"))
 		return
 	}
+	req := review.Request
 
-	response := &admission.AdmissionResponse{
-		Allowed: true,
-		UID:     ar.Request.UID,
-	}
 	pod := &corev1.Pod{}
-	if err := json.Unmarshal(ar.Request.Object.Raw, pod); err != nil {
-		logger.Log.Error(err, "[validate] error unmarshalling")
-		h.handleError(w, nil, err)
+	if err := json.Unmarshal(req.Object.Raw, pod); err != nil {
+		logger.Log.Error(err, "[validate] cannot decode pod")
+		writeReview(w, deny(string(req.UID), "cannot decode pod"))
 		return
 	}
 
-	re := regexp.MustCompile(h.getRegexp())
+	h.mu.RLock()
+	pattern := h.pattern
+	h.mu.RUnlock()
 
+	response := &admission.AdmissionResponse{UID: req.UID, Allowed: true}
 	for _, c := range pod.Spec.Containers {
-		if !re.MatchString(c.Image) {
-			response.Allowed = false
+		if !pattern.MatchString(c.Image) {
+			response = deny(string(req.UID),
+				fmt.Sprintf("image %q does not match %q", c.Image, pattern.String()))
 			break
 		}
 	}
 
-	responseAR := &admission.AdmissionReview{
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "AdmissionReview",
-			APIVersion: "admission.k8s.io/v1",
-		},
+	name := req.Name
+	if name == "" {
+		name = pod.GenerateName // pods created by a Deployment have no name yet
+	}
+	h.remember(Review{UID: string(req.UID), Namespace: req.Namespace, Name: name, Allowed: response.Allowed})
+	logger.Log.Info("[validate] admission decision", "pod", name, "namespace", req.Namespace, "allowed", response.Allowed)
+
+	writeReview(w, response)
+}
+
+// remember stores a decision for the UI, keeping only the newest maxReviews.
+func (h *Handler) remember(rv Review) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reviews = append([]Review{rv}, h.reviews...)
+	if len(h.reviews) > maxReviews {
+		h.reviews = h.reviews[:maxReviews]
+	}
+}
+
+func deny(uid, message string) *admission.AdmissionResponse {
+	return &admission.AdmissionResponse{
+		UID:     types.UID(uid),
+		Allowed: false,
+		Result:  &metav1.Status{Message: message},
+	}
+}
+
+func writeReview(w http.ResponseWriter, response *admission.AdmissionResponse) {
+	out := admission.AdmissionReview{
+		TypeMeta: metav1.TypeMeta{Kind: "AdmissionReview", APIVersion: "admission.k8s.io/v1"},
 		Response: response,
 	}
-	ar.Response = response
-
-	h.mu.Lock()
-	h.admissionReviews[ar.Request.UID] = ar
-	// Keep map bounded - remove oldest if over 128 entries
-	if len(h.admissionReviews) > 128 {
-		for k := range h.admissionReviews {
-			delete(h.admissionReviews, k)
-			break
-		}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(out); err != nil {
+		logger.Log.Error(err, "[validate] writing response")
 	}
-	h.mu.Unlock()
-
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(responseAR)
-}
-
-func (h *Handler) getRegexp() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.regexp
-}
-
-func (h *Handler) handleError(w http.ResponseWriter, ar *admission.AdmissionReview, err error) {
-	w.WriteHeader(http.StatusOK)
-	if err != nil {
-		logger.Log.Error(err, "[validate] error webhook")
-	}
-
-	response := &admission.AdmissionResponse{
-		Allowed: false,
-	}
-	if ar != nil {
-		response.UID = ar.Request.UID
-	}
-
-	ar.Response = response
-	json.NewEncoder(w).Encode(ar)
 }
 
 // Ensure Handler implements handler.Handler.

@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package osinfo
 
@@ -27,25 +26,13 @@ func uname(buf *utsname) (errno error) {
 		return
 	}
 
-	buf.Sysname = charsToString(uts.Sysname)
-	buf.Nodename = charsToString(uts.Nodename)
-	buf.Release = charsToString(uts.Release)
-	buf.Version = charsToString(uts.Version)
-	buf.Machine = charsToString(uts.Machine)
+	buf.Sysname = unix.ByteSliceToString(uts.Sysname[:])
+	buf.Nodename = unix.ByteSliceToString(uts.Nodename[:])
+	buf.Release = unix.ByteSliceToString(uts.Release[:])
+	buf.Version = unix.ByteSliceToString(uts.Version[:])
+	buf.Machine = unix.ByteSliceToString(uts.Machine[:])
 
 	return
-}
-
-func charsToString(ca [65]byte) string {
-	s := make([]byte, len(ca))
-	var lens int
-	for ; lens < len(ca); lens++ {
-		if ca[lens] == 0 {
-			break
-		}
-		s[lens] = uint8(ca[lens])
-	}
-	return string(s[0:lens])
 }
 
 var etcRelease = [...]string{

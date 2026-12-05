@@ -18,7 +18,7 @@ var (
 			Name: "http_requests_total",
 			Help: "Total number of HTTP requests",
 		},
-		[]string{"method", "path", "status"},
+		[]string{"method", "pattern", "status"},
 	)
 	httpRequestDuration = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -26,14 +26,13 @@ var (
 			Help:    "HTTP request latency in seconds",
 			Buckets: prometheus.DefBuckets,
 		},
-		[]string{"method", "path"},
+		[]string{"method", "pattern"},
 	)
-	httpRequestsInFlight = promauto.NewGaugeVec(
+	httpRequestsInFlight = promauto.NewGauge(
 		prometheus.GaugeOpts{
 			Name: "http_requests_in_flight",
 			Help: "Current number of in-flight HTTP requests",
 		},
-		[]string{"method", "path"},
 	)
 )
 
@@ -52,12 +51,12 @@ func Chain(h http.Handler, middlewares ...Middleware) http.Handler {
 func LoggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		lrw := &loggingResponseWriter{ResponseWriter: w, statusCode: http.StatusOK}
-		next.ServeHTTP(lrw, r)
+		rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
+		next.ServeHTTP(rec, r)
 		logger.Log.Info("[http] request",
 			"method", r.Method,
 			"path", r.URL.Path,
-			"status", lrw.statusCode,
+			"status", rec.statusCode,
 			"duration", time.Since(start),
 			"remote", r.RemoteAddr,
 		)
@@ -65,19 +64,26 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 }
 
 // MetricsMiddleware records Prometheus metrics for each request.
+//
+// Metrics are labelled with the route *pattern* (e.g. "GET /guestbook"),
+// not the raw URL path. Raw paths would create a new time series for every
+// URL anyone types in, which can eventually exhaust Prometheus' memory.
 func MetricsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
-		httpRequestsInFlight.WithLabelValues(r.Method, path).Inc()
-		defer httpRequestsInFlight.WithLabelValues(r.Method, path).Dec()
+		httpRequestsInFlight.Inc()
+		defer httpRequestsInFlight.Dec()
 
 		start := time.Now()
-		lrw := &loggingResponseWriter{ResponseWriter: w, statusCode: http.StatusOK}
-		next.ServeHTTP(lrw, r)
-		duration := time.Since(start).Seconds()
+		rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
+		next.ServeHTTP(rec, r)
 
-		httpRequestsTotal.WithLabelValues(r.Method, path, strconv.Itoa(lrw.statusCode)).Inc()
-		httpRequestDuration.WithLabelValues(r.Method, path).Observe(duration)
+		// r.Pattern is filled in by http.ServeMux while routing the request.
+		pattern := r.Pattern
+		if pattern == "" {
+			pattern = "unmatched"
+		}
+		httpRequestsTotal.WithLabelValues(r.Method, pattern, strconv.Itoa(rec.statusCode)).Inc()
+		httpRequestDuration.WithLabelValues(r.Method, pattern).Observe(time.Since(start).Seconds())
 	})
 }
 
@@ -94,36 +100,27 @@ func RecoverMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// loggingResponseWriter wraps http.ResponseWriter to capture status code.
-type loggingResponseWriter struct {
+// statusRecorder wraps http.ResponseWriter to remember the status code.
+type statusRecorder struct {
 	http.ResponseWriter
 	statusCode int
 }
 
-func (lrw *loggingResponseWriter) WriteHeader(code int) {
-	lrw.statusCode = code
-	lrw.ResponseWriter.WriteHeader(code)
+func (rec *statusRecorder) WriteHeader(code int) {
+	rec.statusCode = code
+	rec.ResponseWriter.WriteHeader(code)
 }
 
-// Hijack implements http.Hijacker for WebSocket support.
-func (lrw *loggingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := lrw.ResponseWriter.(http.Hijacker)
+// Unwrap lets http.ResponseController reach the original ResponseWriter.
+func (rec *statusRecorder) Unwrap() http.ResponseWriter {
+	return rec.ResponseWriter
+}
+
+// Hijack is needed for WebSockets: they take over the raw TCP connection.
+func (rec *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := rec.ResponseWriter.(http.Hijacker)
 	if !ok {
 		return nil, nil, http.ErrNotSupported
 	}
 	return h.Hijack()
-}
-
-// DefaultMiddlewares returns the standard middleware chain for the server.
-func DefaultMiddlewares() []Middleware {
-	return []Middleware{
-		RecoverMiddleware,
-		LoggingMiddleware,
-		MetricsMiddleware,
-	}
-}
-
-// MiddlewareChain is an alias for Chain for backwards compatibility.
-func MiddlewareChain(h http.Handler, middlewares ...Middleware) http.Handler {
-	return Chain(h, middlewares...)
 }

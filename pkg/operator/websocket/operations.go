@@ -1,8 +1,10 @@
+// Package websocket connects the UselessMachine operator to the browser.
 package websocket
 
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/olahol/melody"
 	"github.com/vasu1124/introspect/pkg/logger"
@@ -10,62 +12,74 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// apiTimeout bounds every Kubernetes API call made for a browser message.
+const apiTimeout = 5 * time.Second
+
 var uiMessage = "State updated by UI"
 
-// Notifier struct
+// Notifier pushes UselessMachine updates to all connected browsers.
 type Notifier struct {
 	websocket *melody.Melody
 	client    client.Client
 }
 
-// NewNotifier .
+// NewNotifier wires up the WebSocket callbacks:
+//   - on connect: send the current list of machines
+//   - on message: the browser flipped a switch, update that machine's status
 func NewNotifier(m *melody.Melody, c client.Client) *Notifier {
 	m.HandleConnect(func(s *melody.Session) {
+		ctx, cancel := context.WithTimeout(s.Request.Context(), apiTimeout)
+		defer cancel()
+
 		ul := &uselessmachinev1alpha1.UselessMachineList{}
-		if err := c.List(context.Background(), ul, &client.ListOptions{}); err != nil {
-			logger.Log.Error(err, "[operatorws] can't list ueslessmachines")
+		if err := c.List(ctx, ul); err != nil {
+			logger.Log.Error(err, "[operatorws] can't list uselessmachines")
 			return
 		}
 		bb, err := json.Marshal(ul)
 		if err != nil {
-			logger.Log.Error(err, "[operatorws] can't marshal useless uselessmachinelist")
+			logger.Log.Error(err, "[operatorws] can't marshal uselessmachinelist")
 			return
 		}
 		if err := s.Write(bb); err != nil {
 			logger.Log.Error(err, "[operatorws] can't send updates to websocket")
-			return
 		}
 	})
+
 	m.HandleMessage(func(s *melody.Session, msg []byte) {
 		message := &Message{}
 		if err := json.Unmarshal(msg, message); err != nil {
-			logger.Log.Error(err, "[operatorws] can't get unmarshal message")
+			logger.Log.Error(err, "[operatorws] can't unmarshal message")
 			return
 		}
-		ctx := context.Background()
+
+		ctx, cancel := context.WithTimeout(s.Request.Context(), apiTimeout)
+		defer cancel()
+
 		useless := &uselessmachinev1alpha1.UselessMachine{}
-		if err := c.Get(ctx, client.ObjectKey{Name: message.Name, Namespace: message.Namespace}, useless); err != nil {
+		key := client.ObjectKey{Name: message.Name, Namespace: message.Namespace}
+		if err := c.Get(ctx, key, useless); err != nil {
 			logger.Log.Error(err, "[operatorws] can't get uselessmachine")
 			return
 		}
-		if useless.Status.ActualState == nil ||
-			useless.Status.Message == nil ||
-			*useless.Status.ActualState != message.State ||
-			*useless.Status.Message != uiMessage {
 
-			useless.Status.ActualState = &message.State
-			useless.Status.Message = &uiMessage
-			if err := c.Status().Update(ctx, useless); err != nil {
-				logger.Log.Error(err, "[operatorws] can't update uselessmachine")
-				return
-			}
+		alreadySet := useless.Status.ActualState != nil && *useless.Status.ActualState == message.State &&
+			useless.Status.Message != nil && *useless.Status.Message == uiMessage
+		if alreadySet {
+			return
 		}
 
+		useless.Status.ActualState = &message.State
+		useless.Status.Message = &uiMessage
+		if err := c.Status().Update(ctx, useless); err != nil {
+			logger.Log.Error(err, "[operatorws] can't update uselessmachine")
+		}
 	})
+
 	return &Notifier{m, c}
 }
 
-// BroadcastUpdates to all
+// BroadcastUpdates sends the list of machines to every connected browser.
 func (n *Notifier) BroadcastUpdates(ul *uselessmachinev1alpha1.UselessMachineList) error {
 	b, err := json.Marshal(ul)
 	if err != nil {
