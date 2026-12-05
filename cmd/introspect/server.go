@@ -1,46 +1,42 @@
 package introspect
 
 import (
+	"context"
+	"os"
+	"os/signal"
+	"syscall"
+
 	"github.com/spf13/cobra"
+	"github.com/vasu1124/introspect/pkg/assets"
 	"github.com/vasu1124/introspect/pkg/config"
 	"github.com/vasu1124/introspect/pkg/logger"
 	"github.com/vasu1124/introspect/pkg/server"
-	"github.com/vasu1124/introspect/pkg/signal"
 	"github.com/vasu1124/introspect/pkg/version"
 )
 
 // serverCmd represents the server command
 var serverCmd = &cobra.Command{
-	Use:              "server",
-	Short:            "(default) run introspect server",
-	PersistentPreRun: bindFlags,
+	Use:   "server",
+	Short: "(default) run introspect server",
 	Run: func(cmd *cobra.Command, args []string) {
+		v := version.Get()
 		logger.Log.Info("[introspect] Version",
-			"Version", version.Get().GitVersion,
-			"Commit", version.Get().GitCommit,
-			"TreeState", version.Get().GitTreeState,
-			"BuildDate", version.Get().BuildDate,
-			"GoVersion", version.Get().GoVersion,
-			"Compiler", version.Get().Compiler,
-			"Platform", version.Get().Platform,
+			"Version", v.GitVersion,
+			"Commit", v.GitCommit,
+			"TreeState", v.GitTreeState,
+			"BuildDate", v.BuildDate,
+			"GoVersion", v.GoVersion,
+			"Compiler", v.Compiler,
+			"Platform", v.Platform,
 		)
 
-		stop := signal.Handler()
+		assets.Reload = config.Default.Development
 
-		cfg := &server.Config{
-			Port:         config.Default.Port,
-			SecurePort:   config.Default.SecurePort,
-			AssetDir:     config.Default.AssetDir,
-			TLSCertFile:  config.Default.TLSCertFile,
-			TLSKeyFile:   config.Default.TLSKeyFile,
-			ReadTimeout:  config.Default.ReadTimeout,
-			WriteTimeout: config.Default.WriteTimeout,
-			IdleTimeout:  config.Default.IdleTimeout,
-		}
+		// ctx is cancelled on Ctrl-C (SIGINT) or when Kubernetes stops the pod (SIGTERM).
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 
-		srv := server.NewServer(cfg)
-		srv.RegisterHandlers(server.BuildHandlers())
-		srv.Run(stop)
+		server.New(config.Default, server.BuildHandlers()...).Run(ctx)
 	},
 }
 

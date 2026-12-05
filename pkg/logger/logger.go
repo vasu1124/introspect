@@ -1,3 +1,12 @@
+// Package logger sets up structured logging (zap behind the logr interface).
+//
+// Use it everywhere as:
+//
+//	logger.Log.Info("[pkg] something happened", "key", value)
+//	logger.Log.Error(err, "[pkg] something failed", "key", value)
+//
+// It also lets other packages Subscribe to log entries; the healthz demo uses
+// this to stream probe-related log lines to the browser.
 package logger
 
 import (
@@ -28,20 +37,28 @@ type LogEntry struct {
 // LogSubscriber is a callback function for receiving log entries
 type LogSubscriber func(entry LogEntry)
 
+// subscription pairs a cheap message filter with the callback.
+// The filter runs first, so we only do the (more expensive) field encoding
+// for entries a subscriber actually wants.
+type subscription struct {
+	match func(message string) bool
+	fn    LogSubscriber
+}
+
 var (
 	subscribersMu sync.RWMutex
-	subscribers   = make(map[uint64]LogSubscriber)
+	subscribers   = make(map[uint64]subscription)
 	nextSubID     uint64
 )
 
-// Subscribe registers a subscriber that receives log entries.
-// It returns an unsubscribe function.
-func Subscribe(sub LogSubscriber) func() {
+// Subscribe registers fn to receive every log entry whose message satisfies
+// match. It returns a function that unsubscribes again.
+func Subscribe(match func(message string) bool, fn LogSubscriber) (unsubscribe func()) {
 	subscribersMu.Lock()
 	defer subscribersMu.Unlock()
 	nextSubID++
 	id := nextSubID
-	subscribers[id] = sub
+	subscribers[id] = subscription{match: match, fn: fn}
 	return func() {
 		subscribersMu.Lock()
 		delete(subscribers, id)
@@ -49,12 +66,15 @@ func Subscribe(sub LogSubscriber) func() {
 	}
 }
 
+// broadcastCore is a zapcore.Core that forwards entries to subscribers.
 type broadcastCore struct {
 	zapcore.LevelEnabler
+	fields []zapcore.Field // fields added with logger.WithValues(...)
 }
 
 func (c *broadcastCore) With(fields []zapcore.Field) zapcore.Core {
-	return c
+	all := append(append([]zapcore.Field{}, c.fields...), fields...)
+	return &broadcastCore{LevelEnabler: c.LevelEnabler, fields: all}
 }
 
 func (c *broadcastCore) Check(entry zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
@@ -65,35 +85,36 @@ func (c *broadcastCore) Check(entry zapcore.Entry, ce *zapcore.CheckedEntry) *za
 }
 
 func (c *broadcastCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
+	// Collect interested subscribers while holding the lock as briefly as possible.
 	subscribersMu.RLock()
-	if len(subscribers) == 0 {
-		subscribersMu.RUnlock()
-		return nil
-	}
-	subs := make([]LogSubscriber, 0, len(subscribers))
+	var subs []LogSubscriber
 	for _, s := range subscribers {
-		subs = append(subs, s)
+		if s.match(entry.Message) {
+			subs = append(subs, s.fn)
+		}
 	}
 	subscribersMu.RUnlock()
 
-	fieldMap := make(map[string]any, len(fields))
+	if len(subs) == 0 {
+		return nil
+	}
+
 	enc := zapcore.NewMapObjectEncoder()
-	for _, f := range fields {
+	for _, f := range c.fields {
 		f.AddTo(enc)
 	}
-	for k, v := range enc.Fields {
-		fieldMap[k] = v
+	for _, f := range fields {
+		f.AddTo(enc)
 	}
 
 	le := LogEntry{
 		Time:    entry.Time,
 		Level:   entry.Level.String(),
 		Message: entry.Message,
-		Fields:  fieldMap,
+		Fields:  enc.Fields,
 	}
-
-	for _, s := range subs {
-		s(le)
+	for _, fn := range subs {
+		fn(le)
 	}
 	return nil
 }
@@ -102,47 +123,36 @@ func (c *broadcastCore) Sync() error {
 	return nil
 }
 
+// init gives every package a working logger, even before flags are parsed.
+// cmd/introspect calls InitZap again once --log-level/--development are known.
 func init() {
 	InitZap()
 }
 
-// InitZap initializes the Zap based logging framework
+// InitZap (re)initializes the logger from config.Default.LogLevel and
+// config.Default.Development.
 func InitZap() {
 	zapConfig := zap.NewProductionConfig()
 	if config.Default.Development {
 		zapConfig = zap.NewDevelopmentConfig()
 	}
 
-	if config.Default.LogLevel == "" {
-		config.Default.LogLevel = zapConfig.Level.String()
+	level, err := zapcore.ParseLevel(config.Default.LogLevel)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "log-level %q not recognized, using info\n", config.Default.LogLevel)
+		level = zapcore.InfoLevel
 	}
+	zapConfig.Level = zap.NewAtomicLevelAt(level)
 
-	level := zapConfig.Level
-	switch config.Default.LogLevel {
-	case "debug":
-		level = zap.NewAtomicLevelAt(zapcore.DebugLevel)
-	case "info":
-		level = zap.NewAtomicLevelAt(zapcore.InfoLevel)
-	case "warn":
-		level = zap.NewAtomicLevelAt(zapcore.WarnLevel)
-	case "error":
-		level = zap.NewAtomicLevelAt(zapcore.ErrorLevel)
-	case "fatal":
-		level = zap.NewAtomicLevelAt(zapcore.FatalLevel)
-	case "panic":
-		level = zap.NewAtomicLevelAt(zapcore.PanicLevel)
-	default:
-		fmt.Fprintf(os.Stderr, "log-level not recocnized\n")
-	}
-
-	zapConfig.Level = level
-
-	bCore := &broadcastCore{LevelEnabler: level}
-	log, _ := zapConfig.Build(zap.WrapCore(func(c zapcore.Core) zapcore.Core {
+	bCore := &broadcastCore{LevelEnabler: zapConfig.Level}
+	log, err := zapConfig.Build(zap.WrapCore(func(c zapcore.Core) zapcore.Core {
 		return zapcore.NewTee(c, bCore)
 	}))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cannot build logger: %v\n", err)
+		os.Exit(1)
+	}
 	Log = zapr.NewLogger(log)
 
 	klog.SetLogger(Log)
 }
-

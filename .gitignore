@@ -56,3 +56,6 @@ kubernetes/k14s/kbld.lock.yaml
 # infrabox
 .infrabox
 .infraboxsecrets.json
+
+# make test coverage output
+cover.out

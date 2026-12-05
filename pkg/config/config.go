@@ -1,3 +1,8 @@
+// Package config holds the single configuration struct for introspect.
+//
+// Values are filled in this order (later wins):
+// defaults below -> .introspect.yaml -> INTROSPECTENV_* env vars -> CLI flags.
+// The wiring lives in cmd/introspect/root.go.
 package config
 
 import "time"
@@ -9,7 +14,6 @@ type Config struct {
 	LogLevel    string
 	Development bool
 
-	AssetDir     string
 	TLSCertFile  string
 	TLSKeyFile   string
 	ReadTimeout  time.Duration
@@ -24,7 +28,6 @@ var Default = &Config{
 	LogLevel:    "info",
 	Development: false,
 
-	AssetDir:     "assets",
 	TLSCertFile:  "etc/tls/server.crt",
 	TLSKeyFile:   "etc/tls/server.key",
 	ReadTimeout:  30 * time.Second,

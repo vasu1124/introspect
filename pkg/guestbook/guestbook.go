@@ -1,44 +1,31 @@
+// Package guestbook is a small stateful app with two interchangeable storage
+// backends (etcd and Valkey). It shows:
+//   - a Backend interface with two implementations (etcd.go, valkey.go)
+//   - reading credentials from mounted Secret files
+//   - reloading a mounted ConfigMap when it changes (fsnotify)
 package guestbook
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/redis/go-redis/v9"
 	"github.com/spf13/viper"
 	"github.com/vasu1124/introspect/pkg/assets"
 	"github.com/vasu1124/introspect/pkg/handler"
 	"github.com/vasu1124/introspect/pkg/logger"
-	"github.com/vasu1124/introspect/pkg/version"
-	etcdv3 "go.etcd.io/etcd/client/v3"
 )
 
 // Backend is the interface for guestbook storage backends.
 type Backend interface {
 	Insert(ctx context.Context, entry Entry) error
-	Entries(ctx context.Context) ([]Entry, error)
+	Entries(ctx context.Context) ([]Entry, error) // newest first
 	Close() error
-	Ping(ctx context.Context) error
-}
-
-// Handler implements handler.Handler for the guestbook endpoint.
-type Handler struct {
-	mu        sync.RWMutex
-	backend   Backend
-	dbtype    string
-	username  string
-	password  string
-	config    *viper.Viper
-	watcher   *fsnotify.Watcher
-	cancelCtx context.CancelFunc
 }
 
 // Entry represents a guestbook entry.
@@ -48,103 +35,116 @@ type Entry struct {
 	Comment string    `json:"comment"`
 }
 
-// New creates a new guestbook handler.
-func New() *Handler {
-	h := &Handler{}
+// Handler implements handler.Handler for the guestbook endpoint.
+type Handler struct {
+	config   *viper.Viper // etc/config/config.json, mounted from a ConfigMap
+	username string       // from etc/secret/username, mounted from a Secret
+	password string       // from etc/secret/password
 
-	config := viper.New()
-	config.SetConfigName("config")
-	config.AddConfigPath("/etc/config/")
-	config.AddConfigPath("./etc/config")
-	if err := config.ReadInConfig(); err != nil {
-		logger.Log.Error(err, "[guestbook] Fatal error config file")
+	mu      sync.RWMutex // protects the two fields below
+	backend Backend      // nil while not connected
+	dbtype  string
+}
+
+// New creates a new guestbook handler and connects to the configured backend.
+func New() *Handler {
+	h := &Handler{
+		username: readSecret("username"),
+		password: readSecret("password"),
+		config:   viper.New(),
 	}
 
-	h.loadSecrets()
-	h.config = config
-
-	ctx, cancel := context.WithCancel(context.Background())
-	h.cancelCtx = cancel
-
-	// Initialize backend from config
-	h.readConfig(config)
-
-	// Start config watcher
-	go h.watchConfig(ctx, config)
+	h.config.SetConfigName("config")
+	h.config.AddConfigPath("/etc/config/")
+	h.config.AddConfigPath("./etc/config")
+	h.reloadConfig()
 
 	return h
 }
 
-func (h *Handler) loadSecrets() {
-	usernamefile, _ := filepath.Abs("etc/secret/username")
-	if _, err := os.Stat(usernamefile); os.IsNotExist(err) {
-		usernamefile, _ = filepath.Abs("/etc/secret/username")
+// readSecret reads etc/secret/<name> (local run) or /etc/secret/<name> (in a pod).
+func readSecret(name string) string {
+	for _, path := range []string{"etc/secret/" + name, "/etc/secret/" + name} {
+		if b, err := os.ReadFile(path); err == nil {
+			return strings.TrimSpace(string(b))
+		}
 	}
-	passwordfile, _ := filepath.Abs("etc/secret/password")
-	if _, err := os.Stat(passwordfile); os.IsNotExist(err) {
-		passwordfile, _ = filepath.Abs("/etc/secret/password")
-	}
-
-	if u, err := os.ReadFile(usernamefile); err == nil {
-		h.username = strings.TrimSpace(string(u))
-	}
-	if p, err := os.ReadFile(passwordfile); err == nil {
-		h.password = strings.TrimSpace(string(p))
-	}
+	return ""
 }
 
-func (h *Handler) readConfig(config *viper.Viper) {
-	if err := config.ReadInConfig(); err != nil {
-		logger.Log.Error(err, "[guestbook] fatal error config file")
+// reloadConfig re-reads the config file and connects to the backend it names.
+func (h *Handler) reloadConfig() {
+	if err := h.config.ReadInConfig(); err != nil {
+		logger.Log.Error(err, "[guestbook] cannot read config file")
 		return
 	}
-
-	dbtype := config.GetString("DBtype")
+	dbtype := h.config.GetString("DBtype")
 	if dbtype == "" {
 		dbtype = "etcd"
 	}
+	if err := h.SwitchBackend(dbtype); err != nil {
+		logger.Log.Error(err, "[guestbook] cannot connect", "type", dbtype)
+	}
+}
 
-	username := h.username
-	password := h.password
-
-	var backend Backend
-	var err error
-
+// SwitchBackend connects to the given backend type and makes it active.
+func (h *Handler) SwitchBackend(dbtype string) error {
+	// Connect first, *without* holding the lock: connecting can take seconds,
+	// and meanwhile other requests should keep using the old backend.
+	var (
+		backend Backend
+		err     error
+	)
 	switch dbtype {
 	case "etcd":
-		backend, err = newEtcdBackend(config, username, password)
+		backend, err = newEtcdBackend(h.config, h.username, h.password)
 	case "valkey":
-		backend, err = newValkeyBackend(config)
+		backend, err = newValkeyBackend(h.config)
 	default:
-		logger.Log.Error(nil, "[guestbook] Unknown DB type", "type", dbtype)
+		return fmt.Errorf("unknown backend %q", dbtype)
 	}
-
 	if err != nil {
-		logger.Log.Error(err, "[guestbook] Failed to init backend", "type", dbtype)
-		return
+		return err
 	}
 
+	// Now swap quickly under the lock.
 	h.mu.Lock()
-	if h.backend != nil {
-		h.backend.Close()
-	}
+	old := h.backend
 	h.backend = backend
 	h.dbtype = dbtype
 	h.mu.Unlock()
 
-	logger.Log.Info("[guestbook] Backend initialized", "type", dbtype)
+	if old != nil {
+		if err := old.Close(); err != nil {
+			logger.Log.Error(err, "[guestbook] closing old backend")
+		}
+	}
+	logger.Log.Info("[guestbook] using backend", "type", dbtype)
+	return nil
 }
 
-func (h *Handler) watchConfig(ctx context.Context, config *viper.Viper) {
+// current returns the active backend (may be nil) and its type.
+func (h *Handler) current() (Backend, string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.backend, h.dbtype
+}
+
+// watchConfig reloads the config when the file changes, and retries every
+// minute while not connected. It stops when ctx is cancelled.
+func (h *Handler) watchConfig(ctx context.Context) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		logger.Log.Error(err, "[guestbook] fsnotify error")
 		return
 	}
-	h.watcher = watcher
 	defer watcher.Close()
 
-	watcher.Add(config.ConfigFileUsed())
+	if file := h.config.ConfigFileUsed(); file != "" {
+		if err := watcher.Add(file); err != nil {
+			logger.Log.Error(err, "[guestbook] cannot watch config file", "file", file)
+		}
+	}
 
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
@@ -152,24 +152,18 @@ func (h *Handler) watchConfig(ctx context.Context, config *viper.Viper) {
 	for {
 		select {
 		case e := <-watcher.Events:
-			if e.Op&fsnotify.Write == fsnotify.Write {
-				logger.Log.Info("[guestbook] Config file changed", "file", e.Name)
-				h.readConfig(config)
+			logger.Log.Info("[guestbook] config file changed", "file", e.Name, "op", e.Op.String())
+			if e.Op.Has(fsnotify.Remove) {
+				// Kubernetes replaces ConfigMap files; watch the new one.
+				_ = watcher.Remove(e.Name)
+				_ = watcher.Add(e.Name)
 			}
-			if e.Op&fsnotify.Remove == fsnotify.Remove {
-				logger.Log.Info("[guestbook] Config file removed", "file", e.Name)
-				watcher.Remove(e.Name)
-				watcher.Add(e.Name)
-				h.readConfig(config)
-			}
+			h.reloadConfig()
 		case err := <-watcher.Errors:
-			logger.Log.Error(err, "[guestbook] Watcher error")
+			logger.Log.Error(err, "[guestbook] watcher error")
 		case <-ticker.C:
-			h.mu.RLock()
-			needsReconnect := h.backend == nil
-			h.mu.RUnlock()
-			if needsReconnect {
-				h.readConfig(config)
+			if backend, _ := h.current(); backend == nil {
+				h.reloadConfig()
 			}
 		case <-ctx.Done():
 			return
@@ -184,41 +178,25 @@ func (h *Handler) Name() string {
 
 // RegisterRoutes implements handler.Handler.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, ctx context.Context) {
-	mux.HandleFunc("/guestbook", h.ServeHTTP)
-	mux.HandleFunc("/guestbook/switch", h.SwitchHandler)
+	mux.HandleFunc("GET /guestbook", h.showEntries)
+	mux.HandleFunc("POST /guestbook", h.addEntry)
+	mux.HandleFunc("POST /guestbook/switch", h.switchHandler)
 	logger.Log.Info("[guestbook] registered /guestbook and /guestbook/switch")
+
+	go h.watchConfig(ctx)
 }
 
-// ServeHTTP handles the guestbook request.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.mu.RLock()
-	backend := h.backend
-	dbtype := h.dbtype
-	h.mu.RUnlock()
+// showEntries renders the guestbook page.
+func (h *Handler) showEntries(w http.ResponseWriter, r *http.Request) {
+	backend, dbtype := h.current()
 
 	var entries []Entry
-
 	if backend != nil {
-		if r.Form == nil {
-			r.ParseForm()
+		var err error
+		if entries, err = backend.Entries(r.Context()); err != nil {
+			logger.Log.Error(err, "[guestbook] reading entries")
 		}
-
-		if r.Form["name"] != nil && r.Form["comment"] != nil &&
-			r.Form["name"][0] != "" && r.Form["comment"][0] != "" {
-			entry := Entry{
-				Date:    time.Now(),
-				Name:    r.Form["name"][0],
-				Comment: r.Form["comment"][0],
-			}
-			if err := backend.Insert(r.Context(), entry); err != nil {
-				logger.Log.Error(err, "[guestbook] insert error")
-			}
-		}
-
-		entries, _ = backend.Entries(r.Context())
 	}
-
-	connected := backend != nil
 
 	data := struct {
 		assets.CommonData
@@ -226,9 +204,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Connected bool
 		Entries   []Entry
 	}{
-		CommonData: assets.CommonData{Version: version.Version, Flag: version.Flag},
+		CommonData: assets.Common(),
 		Backend:    dbtype,
-		Connected:  connected,
+		Connected:  backend != nil,
 		Entries:    entries,
 	}
 
@@ -237,79 +215,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// SwitchHandler handles backend switching.
-func (h *Handler) SwitchHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
+// addEntry stores a new entry, then redirects back to the page
+// (so pressing reload does not submit the form twice).
+func (h *Handler) addEntry(w http.ResponseWriter, r *http.Request) {
+	name, comment := r.FormValue("name"), r.FormValue("comment")
+	if backend, _ := h.current(); backend != nil && name != "" && comment != "" {
+		entry := Entry{Date: time.Now(), Name: name, Comment: comment}
+		if err := backend.Insert(r.Context(), entry); err != nil {
+			logger.Log.Error(err, "[guestbook] insert error")
+		}
 	}
-
-	if err := r.ParseForm(); err != nil {
-		logger.Log.Error(err, "[guestbook] parsing form")
-		http.Error(w, "Bad request", http.StatusBadRequest)
-		return
-	}
-
-	backend := r.FormValue("backend")
-	if backend == "" {
-		http.Error(w, "Backend not specified", http.StatusBadRequest)
-		return
-	}
-
-	if err := h.SwitchBackend(backend); err != nil {
-		logger.Log.Error(err, "[guestbook] switching backend")
-		http.Error(w, "Error switching backend", http.StatusInternalServerError)
-		return
-	}
-
 	http.Redirect(w, r, "/guestbook", http.StatusSeeOther)
 }
 
-// SwitchBackend switches the database backend.
-func (h *Handler) SwitchBackend(backendType string) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if backendType != "etcd" && backendType != "valkey" {
-		return fmt.Errorf("invalid backend: %s", backendType)
+// switchHandler handles the backend radio buttons.
+func (h *Handler) switchHandler(w http.ResponseWriter, r *http.Request) {
+	if err := h.SwitchBackend(r.FormValue("backend")); err != nil {
+		logger.Log.Error(err, "[guestbook] switching backend")
+		http.Error(w, "Error switching backend: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	var backend Backend
-	var err error
-
-	switch backendType {
-	case "etcd":
-		backend, err = newEtcdBackend(h.config, h.username, h.password)
-	case "valkey":
-		backend, err = newValkeyBackend(h.config)
-	}
-
-	if err != nil {
-		logger.Log.Error(err, "[guestbook] Failed to init backend", "type", backendType)
-		return err
-	}
-
-	if h.backend != nil {
-		if err := h.backend.Close(); err != nil {
-			logger.Log.Error(err, "[guestbook] closing old backend")
-		}
-	}
-
-	h.backend = backend
-	h.dbtype = backendType
-
-	logger.Log.Info("[guestbook] Switched backend", "backend", backendType)
-	return nil
+	http.Redirect(w, r, "/guestbook", http.StatusSeeOther)
 }
 
-// Close implements graceful shutdown.
+// Close implements handler.Closer.
 func (h *Handler) Close() error {
-	if h.cancelCtx != nil {
-		h.cancelCtx()
-	}
-	if h.watcher != nil {
-		h.watcher.Close()
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.backend != nil {
@@ -318,134 +248,8 @@ func (h *Handler) Close() error {
 	return nil
 }
 
-// Ensure Handler implements handler.Handler.
-var _ handler.Handler = (*Handler)(nil)
-
-// --- etcd Backend ---
-
-type etcdBackend struct {
-	client *etcdv3.Client
-}
-
-func newEtcdBackend(config *viper.Viper, username, password string) (*etcdBackend, error) {
-	var etcdConfig etcdv3.Config
-	if err := config.Unmarshal(&etcdConfig); err != nil {
-		return nil, err
-	}
-
-	etcdConfig.Username = username
-	etcdConfig.Password = password
-
-	client, err := etcdv3.New(etcdConfig)
-	if err != nil {
-		return nil, err
-	}
-
-	logger.Log.Info("[guestbook] Connected to Etcdv3", "Endpoints", etcdConfig.Endpoints)
-	return &etcdBackend{client: client}, nil
-}
-
-func (b *etcdBackend) Insert(ctx context.Context, entry Entry) error {
-	data, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
-	_, err = b.client.Put(ctx, entry.Name, string(data))
-	return err
-}
-
-func (b *etcdBackend) Entries(ctx context.Context) ([]Entry, error) {
-	resp, err := b.client.Get(ctx, "", etcdv3.WithPrefix())
-	if err != nil {
-		return nil, err
-	}
-
-	var entries []Entry
-	for _, kv := range resp.Kvs {
-		var entry Entry
-		if err := json.Unmarshal(kv.Value, &entry); err != nil {
-			logger.Log.Error(err, "[guestbook] etcd unmarshall error")
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	return entries, nil
-}
-
-func (b *etcdBackend) Close() error {
-	if b == nil || b.client == nil {
-		return nil
-	}
-	return b.client.Close()
-}
-
-func (b *etcdBackend) Ping(ctx context.Context) error {
-	_, err := b.client.Status(ctx, b.client.Endpoints()[0])
-	return err
-}
-
-// --- Valkey/Redis Backend ---
-
-type valkeyBackend struct {
-	client *redis.Client
-}
-
-func newValkeyBackend(config *viper.Viper) (*valkeyBackend, error) {
-	addr := config.GetString("ValkeyAddr")
-	if addr == "" {
-		addr = "valkey:6379"
-	}
-
-	client := redis.NewClient(&redis.Options{
-		Addr:     addr,
-		Password: "",
-		DB:       0,
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := client.Ping(ctx).Err(); err != nil {
-		return nil, err
-	}
-
-	logger.Log.Info("[guestbook] Connected to Valkey", "Addr", addr)
-	return &valkeyBackend{client: client}, nil
-}
-
-func (b *valkeyBackend) Insert(ctx context.Context, entry Entry) error {
-	data, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
-	return b.client.LPush(ctx, "guestbook", string(data)).Err()
-}
-
-func (b *valkeyBackend) Entries(ctx context.Context) ([]Entry, error) {
-	vals, err := b.client.LRange(ctx, "guestbook", 0, -1).Result()
-	if err != nil {
-		return nil, err
-	}
-
-	var entries []Entry
-	for _, v := range vals {
-		var entry Entry
-		if err := json.Unmarshal([]byte(v), &entry); err != nil {
-			logger.Log.Error(err, "[guestbook] valkey unmarshall error")
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	return entries, nil
-}
-
-func (b *valkeyBackend) Close() error {
-	if b == nil || b.client == nil {
-		return nil
-	}
-	return b.client.Close()
-}
-
-func (b *valkeyBackend) Ping(ctx context.Context) error {
-	return b.client.Ping(ctx).Err()
-}
+// Ensure Handler implements handler.Handler and handler.Closer.
+var (
+	_ handler.Handler = (*Handler)(nil)
+	_ handler.Closer  = (*Handler)(nil)
+)

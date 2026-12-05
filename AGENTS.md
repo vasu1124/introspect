@@ -2,6 +2,10 @@
 
 This document provides context and guidelines for AI agents working on the Introspect project.
 
+> **Introspect is an educational project.** Code must stay readable for Go and
+> Kubernetes beginners: prefer the standard library, one obvious way of doing
+> things, short functions, and comments that explain *why*.
+
 ---
 
 ## 📌 Project Overview
@@ -10,11 +14,13 @@ This document provides context and guidelines for AI agents working on the Intro
 - Leader election with Kubernetes leases
 - Kubernetes operators (controller-runtime)
 - Admission webhooks
+- Liveness/readiness probes
+- Dynamic config reload from a mounted ConfigMap
 - Database integrations (etcd, Valkey)
-- Mandelbrot fractal HPA simulation
-- Prometheus metrics, health checks, structured logging
+- Mandelbrot fractal HPA load generator
+- Prometheus metrics, structured logging
 
-**Tech Stack**: Go 1.26, Kubernetes client-go, controller-runtime, Cobra, Viper, Zap, Prometheus client
+**Tech Stack**: Go 1.27, client-go, controller-runtime v0.25, Cobra, Viper, Zap (via logr), Prometheus client, melody (WebSockets)
 
 ---
 
@@ -23,39 +29,40 @@ This document provides context and guidelines for AI agents working on the Intro
 ```
 introspect/
 ├── cmd/
+│   ├── main.go               # Entry point
 │   └── introspect/
-│       ├── main.go       # Entry point
-│       ├── root.go       # Cobra root command & config (Viper)
-│       └── server.go     # Server subcommand
+│       ├── root.go           # Cobra root command, Viper config binding, logger init
+│       ├── server.go         # "server" subcommand (default), signal handling
+│       └── version.go        # "version" subcommand
 ├── pkg/
-│   ├── assets/           # Embedded templates (HTML) & static assets (CSS)
-│   ├── config/           # Centralized config structs
-│   ├── handler/          # Handler interface definition
-│   ├── middleware/       # HTTP middleware (request logging)
-│   ├── server/           # HTTP server with handler registry
-│   ├── logger/           # Zap-based structured logging (logr)
-│   ├── version/          # Build-time version info
-│   ├── signal/           # Signal handling for graceful shutdown
+│   ├── handler/              # Handler + Closer interfaces
+│   ├── server/               # HTTP server, middleware, handler registry (handlers.go)
+│   ├── assets/               # Template rendering (cached) + static file serving
+│   ├── config/               # Central Config struct
+│   ├── kube/                 # Shared helpers: Namespace(), Clientset()
+│   ├── logger/               # Zap-based logr logger + log subscriptions
+│   ├── version/              # Build/version info
 │   │
-│   ├── environ/          # Environment introspection endpoint
-│   ├── cookie/           # Cookie management demo
-│   ├── dynconfig/        # Dynamic config reload (fsnotify + Viper)
-│   ├── validate/         # Admission webhook + UI for pod validation
-│   ├── election/         # Kubernetes leader election demo
-│   ├── guestbook/        # Multi-backend guestbook (etcd, Valkey)
-│   ├── mandelbrot/       # Mandelbrot fractal HPA demo + Prometheus metrics
-│   ├── healthz/          # Health/readiness endpoints
-│   ├── operator/         # Kubernetes operator (controller-runtime) + WebSocket
-│   ├── network/          # Network info
-│   └── osinfo/           # OS info (build tags: linux/darwin)
-├── kubernetes/           # K8s manifests (kapp/kustomize)
-├── tmpl/                 # Source HTML templates (served from filesystem)
-├── css/                  # Source CSS/JS (served from filesystem)
-├── etc/config/           # Example config files
-├── hack/                 # Build scripts (TLS certs, etc.)
-├── Tiltfile              # Tilt dev workflow
-├── Makefile              # Build automation
-└── Dockerfile            # Multi-stage build
+│   ├── environ/              # Environment introspection + custom metrics
+│   ├── cookie/               # Cookie demo
+│   ├── dynconfig/            # ConfigMap hot-reload (fsnotify) + WebSocket
+│   ├── validate/             # Validating admission webhook + UI
+│   ├── election/             # Leader election demo
+│   ├── guestbook/            # Guestbook: guestbook.go + etcd.go + valkey.go backends
+│   ├── mandelbrot/           # Fractal renderer (HPA CPU load)
+│   ├── healthz/              # Liveness/readiness probes + live UI (probeconfig.go)
+│   ├── operator/             # UselessMachine operator + WebSocket
+│   ├── network/              # Network info (read once at startup)
+│   └── osinfo/               # OS info (build tags: linux/darwin)
+├── tmpl/                     # HTML templates (layout.html + one file per page)
+├── css/                      # Static CSS/JS served at /css/ (incl. page scripts)
+├── etc/                      # Local demo config/secrets/TLS (see etc/README.md)
+├── kubernetes/               # K8s manifests (kustomize, helm, kapp)
+├── docker/                   # Dockerfiles used by Tilt / `make docker`
+├── hack/                     # Helper scripts (TLS signing, load generation, ...)
+├── Tiltfile                  # Tilt dev workflow
+├── Makefile                  # Build automation
+└── Dockerfile                # Multi-stage release build (used by CI)
 ```
 
 ---
@@ -63,242 +70,140 @@ introspect/
 ## 🎯 Key Architectural Patterns
 
 ### Handler Interface (pkg/handler/handler.go)
-All feature packages implement `handler.Handler`:
+Every feature package implements `handler.Handler`:
 ```go
 type Handler interface {
     Name() string
     RegisterRoutes(mux *http.ServeMux, ctx context.Context)
 }
-type Closer interface { Close() error }  // Optional cleanup
+type Closer interface { Close() error }  // optional cleanup on shutdown
 ```
-Registered via `server.BuildHandlers()` → `server.RegisterHandlers()` → `Server.Run()`.
+Handlers are listed in `server.BuildHandlers()` (pkg/server/handlers.go) and passed to `server.New(cfg, handlers...)`.
 
-### Server (pkg/server/server.go)
-- Creates `http.ServeMux`
-- Registers static routes (`/`, `/metrics`, `/css/`, `/favicon.ico`)
-- Delegates feature routes to registered handlers
-- Applies middleware chain (request logging)
-- Graceful shutdown with context cancellation
+Every feature package follows the same layout: package doc comment (what Kubernetes
+concept it demonstrates) → types → `New()` → `Name()` → `RegisterRoutes()` → HTTP handlers → `Close()`.
+
+### Lifecycle and context
+- `cmd/introspect/server.go` creates a context with `signal.NotifyContext` (SIGINT/SIGTERM).
+- `Server.Run(ctx)` passes that ctx to every `RegisterRoutes`. **Background work
+  (watchers, leader election, controller manager) is started in `RegisterRoutes`
+  with this ctx**, so it stops automatically on shutdown.
+- `New()` must not start goroutines. It may connect to Kubernetes; if no cluster
+  is reachable (`kube.Clientset()` returns an error) the feature disables itself
+  instead of crashing.
+- Request handlers use `r.Context()`.
+
+### Routing
+Use Go 1.22+ method patterns: `mux.HandleFunc("POST /guestbook", ...)`. The mux
+then answers wrong methods with 405 by itself. After a form POST, redirect with
+`303 See Other` (Post/Redirect/Get).
+
+### Server (pkg/server/)
+- Static routes: `GET /{$}` (menu), `/favicon.ico`, `/css/`, `/metrics`
+- Middleware chain: Recover → Logging → Metrics
+- Metrics are labelled with the route pattern (`r.Pattern`), never the raw path
 
 ### Configuration (pkg/config/config.go)
-Single `Config` struct with `Default` var. Bound to:
-1. YAML config file (`.introspect.yaml`)
-2. Environment variables (`INTROSPECTENV_*`)
-3. CLI flags (Cobra/Viper)
-Precedence: CLI > Env > Config file > Defaults.
+Single `Config` struct with `Default` var, filled by (later wins):
+defaults → `.introspect.yaml` → `INTROSPECTENV_*` env vars → CLI flags.
+The logger is re-initialized in `rootCmd.PersistentPreRun` after flags are bound.
 
 ### Logging (pkg/logger/logger.go)
-Zap-based, implements `logr.Logger` interface. Used throughout via `logger.Log`.
-- `config.Default.Development` toggles dev/prod config
-- `config.Default.LogLevel` controls verbosity
+Use `logger.Log` (logr) everywhere:
+`logger.Log.Info("[pkg] msg", "key", val)` / `logger.Log.Error(err, "[pkg] msg", "key", val)`.
+`logger.Subscribe(match, fn)` streams matching log entries (used by healthz).
 
 ### Templates & Assets (pkg/assets/)
-- Serve templates from filesystem at `/tmpl/` (`assets.ExecuteTemplate`)
-- Serve CSS/JS from filesystem at `/css/` (`assets.CSSHandler()`)
-- Templates parsed per-request with layout + page
-- No build-time embedding or code generation needed
+- Pages are in `tmpl/`, each parsed together with `tmpl/layout.html`
+- `assets.ExecuteTemplate(w, "page.html", data)` caches parsed templates and
+  renders into a buffer (clean 500 on error). With `--development`, templates
+  are re-read on every request.
+- Page data embeds `assets.CommonData`; fill it with `assets.Common()`.
+- Larger page JavaScript lives in `css/<page>.js`, not inline in the template.
 
 ---
 
-## 🧪 Testing Status
+## 🧪 Testing
 
-**Current State**: Minimal testing
-- Only 1 test file: `pkg/operator/useless/controllers/suite_test.go` (Ginkgo + envtest)
-- No unit tests for handlers, middleware, config, election, guestbook, mandelbrot, etc.
-- `make test` runs `go test ./... -coverprofile cover.out` (passes trivially)
-- **No race detector in CI** (`go test -race ./...` not run)
+```bash
+make test                 # go fmt, go vet, go test -race ./...
+go test -race ./pkg/<feature>/...
+go test -bench=. ./pkg/mandelbrot
+```
 
-### Critical Gaps
-| Package | Risk | Test Status |
-|---------|------|-------------|
-| election | Race conditions in leader state | None |
-| guestbook | Multi-backend switching, config reload | None |
-| mandelbrot | CPU-intensive, no benchmarks | None |
-| operator | Controller-runtime integration | Ginkgo suite only |
-| validate | Admission webhook logic | None |
-| middleware | Hijack for WebSockets | None |
+- Every feature package has `httptest`-based tests (stdlib `testing` only).
+- Tests that render pages set `assets.TemplateDir = "../../tmpl"` in `TestMain`.
+- Tests must not need a cluster: build the `Handler` struct directly or pass fakes
+  (`dynconfig.NewWithClient(fake.NewSimpleClientset())`, guestbook `fakeBackend`).
+- `pkg/operator/useless/controllers` uses envtest (needs `KUBEBUILDER_ASSETS`;
+  CI installs it with `setup-envtest`).
 
 ---
 
 ## 🛠 Development Workflow
 
-### Prerequisites
 ```bash
-go version       # 1.26+
-kubectl version
-docker --version
-kind version
-tilt version
-make --version
-```
-
-### Local Development (Tilt)
-```bash
-make kind-up      # Create Kind cluster
-tilt up           # Start Tilt dev loop
-# UI: http://localhost:10350
-# App: http://localhost:9090
-tilt down         # Cleanup
-```
-
-### Build & Test Commands
-```bash
-make fmt          # go fmt ./...
-make vet          # go vet ./...
-make test         # go test ./... -coverprofile cover.out
-make build        # Docker build (linux/amd64)
-make buildx       # Multi-arch docker buildx (linux/amd64,linux/arm64)
-make all          # Build binaries (darwin + linux)
-make manifests    # Generate CRD/RBAC (controller-gen)
-make generate     # Generate deepcopy code
-```
-
-### Run Locally (No Cluster)
-```bash
-go run ./cmd                    # Uses .introspect.yaml config
-go run ./cmd --log-level=debug --development
+go run ./cmd --development --log-level=debug   # local, no cluster needed
+make kind-up && tilt up                        # full dev loop in Kind
+make test                                      # fmt + vet + race tests
+make vulncheck                                 # govulncheck
+make build                                     # docker build
+make manifests / make generate                 # operator CRD/RBAC/deepcopy
 ```
 
 ---
 
 ## 📋 Agent Task Guidelines
 
-### When Adding Features
-1. **Create handler in `pkg/<feature>/`** implementing `handler.Handler`
-2. **Add template** in `pkg/assets/tmpl/<feature>.html`
-3. **Register in `pkg/server/handlers.go`** via `BuildHandlers()`
-4. **Add config** to `pkg/config/config.go` if needed
-5. **Update `Makefile`** if new code generation needed
+### Adding a feature
+1. Create `pkg/<feature>/<feature>.go` implementing `handler.Handler` (follow the layout above)
+2. Add `tmpl/<feature>.html` (define `title`/`content`, end with `{{template "layout.html" .}}`)
+3. Register it in `pkg/server/handlers.go`
+4. Add `pkg/<feature>/<feature>_test.go` using `httptest`
+5. Run `make test`
 
-### When Fixing Bugs
-- **Always run `go test -race ./...`** before committing
-- **Check for race conditions** in shared state (election, guestbook, healthz)
-- **Verify context propagation** in handlers (pass `ctx` to downstream calls)
-- **Validate config** with `viper` bindings and env var mapping
-
-### When Refactoring
-- **Preserve `handler.Handler` interface** — central to architecture
-- **Keep config centralized** in `pkg/config/`
-- **Use `logger.Log`** (logr) not raw Zap
-- **Embed templates** via `pkg/assets` — don't read from filesystem at runtime
-
----
-
-## 🔧 Common Tasks for Agents
-
-### Add a New Feature Endpoint
-```bash
-# 1. Create pkg/newfeature/newfeature.go
-# 2. Implement handler.Handler
-# 3. Add template to tmpl/newfeature.html
-# 4. Register in pkg/server/handlers.go
-# 5. Add config if needed to pkg/config/config.go
-# 6. Test: go run ./cmd
-```
-
-### Add Unit Tests for a Package
-```bash
-# 1. Create pkg/<feature>/<feature>_test.go
-# 2. Use testify/assert or stdlib testing
-# 3. Test handler logic, not HTTP (use httptest)
-# 4. Run: go test -race ./pkg/<feature>/...
-```
-
-### Fix Race Condition
-```bash
-# 1. Run: go test -race ./...
-# 2. Check shared state (maps, structs accessed from multiple goroutines)
-# 3. Add sync.RWMutex or use atomic/sync primitives
-# 4. Verify: go test -race -count=10 ./...
-```
-
-### Update Dependencies
-```bash
-go get -u ./...
-go mod tidy
-go mod verify
-# Test: make test && make build
-```
+### Fixing bugs / refactoring
+- Protect shared state with `sync.Mutex`/`RWMutex` or `sync/atomic` types; document what a mutex protects
+- Don't hold a lock while doing network I/O
+- Bound anything user-controlled (loop counts, list sizes)
+- Prefer deleting code to adding abstraction
 
 ---
 
 ## ⚠️ Known Issues & Technical Debt
 
-| Area | Issue | Priority |
-|------|-------|----------|
-| **Testing** | <5% coverage, no unit tests for core packages | 🔴 Critical |
-| **Race Detection** | Not in CI; election/guestbook have shared state | 🔴 Critical |
-| **Context** | Some handlers use `context.Background()` instead of passed `ctx` | 🟡 High |
-| **Config** | Guestbook uses own Viper instance; not unified | 🟡 High |
-| **Security** | TLS `InsecureSkipVerify` in kubesec (removed?); no security headers | 🟡 High |
-| **Observability** | No distributed tracing; limited metrics | 🟡 High |
-| **Templates** | Parsed per-request in some handlers; should be cached | 🟡 Medium |
-| **Dependencies** | controller-runtime v0.24.1 (check for updates) | 🟡 Medium |
-| **Hot Reload** | No `air`/`reflex` for Tilt Go hot-reload | 🟢 Low |
+| Area | Issue |
+|------|-------|
+| Config | Guestbook and dynconfig use their own Viper instances (they watch separate files) |
+| Frontend | `css/tailwindcss.js` is the Tailwind Play CDN runtime (~400 KB, compiles CSS in the browser). Prebuilding would need a Tailwind CLI build step |
+| Security | Demo credentials and TLS key are committed on purpose (see `etc/README.md`) |
+| Observability | No distributed tracing |
 
 ---
 
 ## 🚀 CI/CD Pipeline (`.github/workflows/`)
 
-| Workfile | Purpose |
+| Workflow | Purpose |
 |----------|---------|
-| `build.yml` | Go build, vet, test |
+| `build.yml` | `test` job (vet, `go test -race`, govulncheck) gates the multi-arch image build/push |
 | `release.yml` | Release Please + GoReleaser |
 | `codeql.yml` | Static analysis |
 | `scorecard.yml` | OpenSSF Scorecard |
 | `reuse.yml` | REUSE license compliance |
-
-**Add to CI**: `golangci-lint`, `go test -race`, `govulncheck`, `gosec`
-
----
-
-## 📝 Code Style Guidelines
-
-- **Go 1.26+**: Use `slog` patterns, `iter.Seq`, `maps/lo` functions where appropriate
-- **Error handling**: Wrap with `fmt.Errorf("...: %w", err)`; log with `logger.Log.Error(err, "msg", "key", val)`
-- **Context**: Always pass `ctx` through call chains; respect cancellation
-- **Naming**: `Handler` for HTTP handlers; `Backend` for storage interfaces; `New()` constructors
-- **Interfaces**: Keep small (`Handler`, `Closer`, `Backend`); define in `pkg/handler/`, `pkg/guestbook/`
-- **Templates**: Use `assets.ExecuteTemplate(w, "name.html", data)` — reads from filesystem at `tmpl/`
-
----
-
-## 🔗 Key Files Reference
-
-| File | Purpose |
-|------|---------|
-| `cmd/introspect/root.go` | CLI config, Viper bindings |
-| `cmd/introspect/server.go` | Server command wiring |
-| `pkg/server/server.go` | HTTP server lifecycle |
-| `pkg/server/handlers.go` | Feature registry |
-| `pkg/handler/handler.go` | Handler interface |
-| `pkg/config/config.go` | Central config struct |
-| `pkg/logger/logger.go` | Logging setup |
-| `pkg/assets/assets.go` | Template/CSS filesystem serving |
-| `pkg/election/election.go` | Leader election (race-prone) |
-| `pkg/guestbook/guestbook.go` | Multi-backend guestbook |
-| `pkg/operator/operator.go` | Operator + controller-runtime |
-| `Makefile` | Build/test/deploy targets |
-| `Tiltfile` | Local dev loop |
 
 ---
 
 ## 🤖 Agent Instructions Summary
 
 **DO:**
-- ✅ Run `go test -race ./...` before completing tasks
-- ✅ Follow `handler.Handler` pattern for new endpoints
-- ✅ Use `logger.Log` for structured logging
-- ✅ Add templates to `pkg/assets/tmpl/`
-- ✅ Centralize config in `pkg/config/`
+- ✅ Run `make test` (includes `go test -race ./...`) before completing tasks
+- ✅ Follow the `handler.Handler` pattern and package layout
+- ✅ Start background work in `RegisterRoutes` with the given ctx
+- ✅ Use `logger.Log`, `assets.ExecuteTemplate`, `assets.Common()`, `kube.Namespace()`/`kube.Clientset()`
+- ✅ Keep code beginner-friendly
 
 **DON'T:**
-- ❌ Create global mutable state without mutex/atomic
-- ❌ Use `context.Background()` in request handlers
-- ❌ Read templates from filesystem at runtime (use `assets.ExecuteTemplate` which does this efficiently)
-- ❌ Add dependencies without `go mod tidy` + verification
-- ❌ Skip `make fmt vet` before committing
-
----
-
-*Generated from codebase analysis. Update as project evolves.*
+- ❌ Create shared mutable state without a mutex/atomic
+- ❌ Use `context.Background()` inside request handlers
+- ❌ Call `GetConfigOrDie()` or otherwise exit when no cluster is available
+- ❌ Add dependencies without `go mod tidy` + `go mod verify`

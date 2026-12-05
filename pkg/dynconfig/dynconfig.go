@@ -1,3 +1,9 @@
+// Package dynconfig demonstrates reloading configuration without a restart.
+//
+// The ConfigMap "introspect-dynconfig" is mounted at /etc/config/dynconfig/.
+// When it changes, Kubernetes swaps the files in that directory, fsnotify
+// tells us, we re-read the file and push the new state to the browser over a
+// WebSocket. Outside a cluster the same works with a local file.
 package dynconfig
 
 import (
@@ -15,14 +21,18 @@ import (
 	"github.com/spf13/viper"
 	"github.com/vasu1124/introspect/pkg/assets"
 	"github.com/vasu1124/introspect/pkg/handler"
+	"github.com/vasu1124/introspect/pkg/kube"
 	"github.com/vasu1124/introspect/pkg/logger"
-	"github.com/vasu1124/introspect/pkg/version"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	clientset "k8s.io/client-go/kubernetes"
-	"sigs.k8s.io/controller-runtime/pkg/client/config"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
+)
+
+const (
+	configFileName = "example.yaml"
+	maxEvents      = 50
 )
 
 // FsEvent represents a logged filesystem notification event.
@@ -48,47 +58,41 @@ type StateMessage struct {
 
 // Handler implements handler.Handler for the dynamic config endpoint.
 type Handler struct {
-	mu            sync.RWMutex
-	example       map[string]any
-	rawContent    string
-	eventLog      []FsEvent
-	ctx           context.Context
-	cancelCtx     context.CancelFunc
-	watcher       *fsnotify.Watcher
 	config        *viper.Viper
-	kubeClient    clientset.Interface
+	kubeClient    kubernetes.Interface // nil outside a cluster
 	configMapName string
 	namespace     string
-	localFilePath string
+	localFilePath string // written by "apply" when not in a cluster
 	melody        *melody.Melody
+
+	mu         sync.RWMutex // protects the fields below
+	example    map[string]any
+	rawContent string
+	eventLog   []FsEvent
 }
 
 // New creates a new dynconfig handler.
 func New() *Handler {
-	return NewWithClient(nil)
+	client, err := kube.Clientset()
+	if err != nil {
+		logger.Log.Info("[dynconfig] running without cluster connection", "reason", err.Error())
+		client = nil
+	}
+	return NewWithClient(client)
 }
 
-// NewWithClient creates a new dynconfig handler with an optional kubernetes client.
-func NewWithClient(client clientset.Interface) *Handler {
+// NewWithClient creates a new dynconfig handler with an optional kubernetes
+// client (tests pass a fake one).
+func NewWithClient(client kubernetes.Interface) *Handler {
 	h := &Handler{
 		example:       make(map[string]any),
-		eventLog:      make([]FsEvent, 0),
 		configMapName: "introspect-dynconfig",
-		namespace:     "default",
+		namespace:     kube.Namespace(),
+		kubeClient:    client,
 		melody:        melody.New(),
 	}
-
 	if customCM := os.Getenv("DYNCONFIG_CONFIGMAP_NAME"); customCM != "" {
 		h.configMapName = customCM
-	}
-	if ns, ok := os.LookupEnv("NAMESPACE"); ok && ns != "" {
-		h.namespace = ns
-	}
-
-	if client != nil {
-		h.kubeClient = client
-	} else {
-		h.kubeClient = initKubeClient()
 	}
 
 	v := viper.New()
@@ -98,56 +102,23 @@ func NewWithClient(client clientset.Interface) *Handler {
 	v.AddConfigPath("./etc/config/dynconfig")
 	v.AddConfigPath("./etc/config")
 	v.AddConfigPath("/etc/config")
-
-	if err := v.ReadInConfig(); err != nil {
-		logger.Log.Info("[dynconfig] Config file not found initially", "error", err)
-	}
-
-	if configFile := v.ConfigFileUsed(); configFile != "" {
-		h.localFilePath = configFile
-	} else {
-		h.localFilePath = "./config/dynconfig/example.yaml"
-	}
-
 	h.config = v
+
 	h.readCurrentState()
-	h.setupMelody()
 
-	return h
-}
-
-func initKubeClient() clientset.Interface {
-	rc, err := config.GetConfig()
-	if err != nil {
-		logger.Log.Info("[dynconfig] Running without cluster connection", "reason", err)
-		return nil
+	h.localFilePath = v.ConfigFileUsed()
+	if h.localFilePath == "" {
+		h.localFilePath = "./config/dynconfig/" + configFileName
 	}
-	client, err := clientset.NewForConfig(rc)
-	if err != nil {
-		logger.Log.Error(err, "[dynconfig] Failed to create Kubernetes client")
-		return nil
-	}
-	return client
-}
 
-func (h *Handler) setupMelody() {
+	// Send the full current state to every newly connected browser.
 	h.melody.HandleConnect(func(s *melody.Session) {
-		h.mu.RLock()
-		msg := StateMessage{
-			Type:          "init",
-			RawContent:    h.rawContent,
-			ConfigJSON:    h.formatConfigJSONLocked(),
-			ConfigMapName: h.configMapName,
-			Namespace:     h.namespace,
-			InCluster:     h.kubeClient != nil,
-			Events:        h.eventLog,
-		}
-		h.mu.RUnlock()
-
-		if b, err := json.Marshal(msg); err == nil {
+		if b, err := json.Marshal(h.stateMessage("init", nil)); err == nil {
 			_ = s.Write(b)
 		}
 	})
+
+	return h
 }
 
 // Name implements handler.Handler.
@@ -157,29 +128,19 @@ func (h *Handler) Name() string {
 
 // RegisterRoutes implements handler.Handler.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, ctx context.Context) {
-	h.ctx, h.cancelCtx = context.WithCancel(ctx)
-	mux.HandleFunc("/dynconfig", h.ServeHTTP)
-	mux.HandleFunc("/dynconfig/apply", h.handleApply)
-	mux.HandleFunc("/dynconfigws", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /dynconfig", h.ServeHTTP)
+	mux.HandleFunc("POST /dynconfig/apply", h.handleApply)
+	mux.HandleFunc("GET /dynconfigws", func(w http.ResponseWriter, r *http.Request) {
 		_ = h.melody.HandleRequest(w, r)
 	})
 	logger.Log.Info("[dynconfig] registered /dynconfig, /dynconfig/apply, /dynconfigws")
 
-	go h.watchConfig()
+	go h.watchConfig(ctx)
 }
 
 // ServeHTTP handles the dynconfig UI request.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.mu.RLock()
-	configJSON := h.formatConfigJSONLocked()
-	raw := h.rawContent
-	events := make([]FsEvent, len(h.eventLog))
-	copy(events, h.eventLog)
-	inCluster := h.kubeClient != nil
-	cmName := h.configMapName
-	ns := h.namespace
-	h.mu.RUnlock()
-
+	state := h.stateMessage("init", nil)
 	data := struct {
 		assets.CommonData
 		ConfigJSON    string
@@ -189,13 +150,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		InCluster     bool
 		Events        []FsEvent
 	}{
-		CommonData:    assets.CommonData{Version: version.Version, Flag: version.Flag},
-		ConfigJSON:    configJSON,
-		RawContent:    raw,
-		ConfigMapName: cmName,
-		Namespace:     ns,
-		InCluster:     inCluster,
-		Events:        events,
+		CommonData:    assets.Common(),
+		ConfigJSON:    state.ConfigJSON,
+		RawContent:    state.RawContent,
+		ConfigMapName: state.ConfigMapName,
+		Namespace:     state.Namespace,
+		InCluster:     state.InCluster,
+		Events:        state.Events,
 	}
 
 	if err := assets.ExecuteTemplate(w, "dynamicconfig.html", data); err != nil {
@@ -203,142 +164,113 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleApply processes changes from the UI editor and applies them to the cluster ConfigMap.
-func (h *Handler) handleApply(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
-		return
-	}
+// writeJSON sends v as a JSON response with the given status code.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
 
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"success": false, "error": msg})
+}
+
+// handleApply saves the YAML from the UI editor: into the ConfigMap when in
+// a cluster, or into the local file otherwise. Either way, the file watcher
+// then picks up the change, exactly as if you had used kubectl or an editor.
+func (h *Handler) handleApply(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Content string `json:"content"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"success": false,
-			"error":   "Invalid request body",
-		})
+		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
-	// Validate YAML syntax
 	var parsed any
 	if err := yaml.Unmarshal([]byte(req.Content), &parsed); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"success": false,
-			"error":   fmt.Sprintf("Invalid YAML: %v", err),
-		})
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid YAML: %v", err))
 		return
 	}
 
 	if h.kubeClient != nil {
-		// Apply to Kubernetes ConfigMap
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-
-		cm, err := h.kubeClient.CoreV1().ConfigMaps(h.namespace).Get(ctx, h.configMapName, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			newCM := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      h.configMapName,
-					Namespace: h.namespace,
-					Labels: map[string]string{
-						"app": "introspect",
-					},
-				},
-				Data: map[string]string{
-					"example.yaml": req.Content,
-				},
-			}
-			_, err = h.kubeClient.CoreV1().ConfigMaps(h.namespace).Create(ctx, newCM, metav1.CreateOptions{})
-		} else if err == nil {
-			if cm.Data == nil {
-				cm.Data = make(map[string]string)
-			}
-			cm.Data["example.yaml"] = req.Content
-			_, err = h.kubeClient.CoreV1().ConfigMaps(h.namespace).Update(ctx, cm, metav1.UpdateOptions{})
-		}
-
-		if err != nil {
-			logger.Log.Error(err, "[dynconfig] Failed to apply ConfigMap to cluster", "configMap", h.configMapName)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"success": false,
-				"error":   fmt.Sprintf("Kubernetes error: %v", err),
-			})
+		if err := h.applyConfigMap(r.Context(), req.Content); err != nil {
+			logger.Log.Error(err, "[dynconfig] failed to apply ConfigMap", "configMap", h.configMapName)
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("Kubernetes error: %v", err))
 			return
 		}
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"success": true,
 			"message": fmt.Sprintf("ConfigMap '%s' updated in cluster (namespace: %s). Waiting for volume synchronization...", h.configMapName, h.namespace),
 		})
 		return
 	}
 
-	// Standalone/Local mode fallback: write to local file directly
-	targetFile := h.localFilePath
-	if targetFile == "" {
-		targetFile = h.config.ConfigFileUsed()
-	}
-	if targetFile == "" {
-		targetFile = "./config/dynconfig/example.yaml"
-	}
-
-	if err := os.MkdirAll(filepath.Dir(targetFile), 0755); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"success": false,
-			"error":   fmt.Sprintf("Failed to create directory: %v", err),
-		})
+	if err := os.MkdirAll(filepath.Dir(h.localFilePath), 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to create directory: %v", err))
 		return
 	}
-
-	if err := os.WriteFile(targetFile, []byte(req.Content), 0644); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"success": false,
-			"error":   fmt.Sprintf("Failed to write file: %v", err),
-		})
+	if err := os.WriteFile(h.localFilePath, []byte(req.Content), 0o644); err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to write file: %v", err))
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"success": true,
-		"message": fmt.Sprintf("Local config saved to %s", targetFile),
+		"message": fmt.Sprintf("Local config saved to %s", h.localFilePath),
 	})
 }
 
-func (h *Handler) watchConfig() {
+// applyConfigMap creates the ConfigMap, or updates it if it already exists.
+func (h *Handler) applyConfigMap(ctx context.Context, content string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	configMaps := h.kubeClient.CoreV1().ConfigMaps(h.namespace)
+
+	cm, err := configMaps.Get(ctx, h.configMapName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		cm = &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      h.configMapName,
+				Namespace: h.namespace,
+				Labels:    map[string]string{"app": "introspect"},
+			},
+			Data: map[string]string{configFileName: content},
+		}
+		_, err = configMaps.Create(ctx, cm, metav1.CreateOptions{})
+		return err
+	}
+	if err != nil {
+		return err
+	}
+
+	if cm.Data == nil {
+		cm.Data = make(map[string]string)
+	}
+	cm.Data[configFileName] = content
+	_, err = configMaps.Update(ctx, cm, metav1.UpdateOptions{})
+	return err
+}
+
+// watchConfig watches the *directory* containing the config file.
+//
+// Why the directory? Kubernetes updates a mounted ConfigMap by writing a new
+// hidden directory and atomically switching the "..data" symlink to it. The
+// old file is never written to, so a watch on the file alone would miss it.
+func (h *Handler) watchConfig(ctx context.Context) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		logger.Log.Error(err, "[dynconfig] setup fsnotify watcher")
 		return
 	}
-	h.watcher = watcher
 	defer watcher.Close()
 
-	configFile := h.config.ConfigFileUsed()
-	if configFile != "" {
-		_ = watcher.Add(configFile)
-		dir := filepath.Dir(configFile)
-		if dir != "" {
-			_ = watcher.Add(dir)
-		}
-	} else {
-		// Try watching default search dirs
-		_ = watcher.Add("./config/dynconfig")
-		_ = watcher.Add("/etc/config/dynconfig")
+	dir := filepath.Dir(h.localFilePath)
+	if err := watcher.Add(dir); err != nil {
+		logger.Log.Info("[dynconfig] cannot watch config directory", "dir", dir, "error", err.Error())
+		return
 	}
+	logger.Log.Info("[dynconfig] watching", "dir", dir)
 
 	for {
 		select {
@@ -346,33 +278,30 @@ func (h *Handler) watchConfig() {
 			if !ok {
 				return
 			}
-			base := filepath.Base(e.Name)
-			// Match example.yaml or k8s symlink swaps (..data, ..data_tmp, directory modifications)
-			if base == "example.yaml" || base == "..data" || e.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				logger.Log.Info("[dynconfig] fsnotify event detected", "op", e.Op.String(), "file", e.Name)
-
-				if e.Op&fsnotify.Remove == fsnotify.Remove || e.Op&fsnotify.Rename == fsnotify.Rename {
-					_ = watcher.Remove(e.Name)
-					time.Sleep(50 * time.Millisecond)
-					_ = watcher.Add(e.Name)
-				}
-
-				time.Sleep(50 * time.Millisecond)
-				h.handleFileChanged(e.Op.String(), filepath.Base(e.Name))
+			name := filepath.Base(e.Name)
+			if name != configFileName && name != "..data" {
+				continue // some other file in the same directory
 			}
+			logger.Log.Info("[dynconfig] fsnotify event detected", "op", e.Op.String(), "file", e.Name)
+
+			// Editors often write a file in several steps; give them a moment.
+			time.Sleep(50 * time.Millisecond)
+			h.handleFileChanged(e.Op.String(), name)
+
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return
 			}
-			logger.Log.Error(err, "[dynconfig] Watcher error")
-		case <-h.ctx.Done():
+			logger.Log.Error(err, "[dynconfig] watcher error")
+
+		case <-ctx.Done():
 			return
 		}
 	}
 }
 
+// handleFileChanged reloads the config, records the event and tells all browsers.
 func (h *Handler) handleFileChanged(op, file string) {
-	h.mu.Lock()
 	h.readCurrentState()
 
 	evt := FsEvent{
@@ -382,65 +311,69 @@ func (h *Handler) handleFileChanged(op, file string) {
 		File:      file,
 		Message:   fmt.Sprintf("Event %s on %s", op, file),
 	}
+	h.mu.Lock()
 	h.eventLog = append(h.eventLog, evt)
-	if len(h.eventLog) > 50 {
-		h.eventLog = h.eventLog[len(h.eventLog)-50:]
-	}
-
-	msg := StateMessage{
-		Type:          "fsnotify",
-		RawContent:    h.rawContent,
-		ConfigJSON:    h.formatConfigJSONLocked(),
-		ConfigMapName: h.configMapName,
-		Namespace:     h.namespace,
-		InCluster:     h.kubeClient != nil,
-		Event:         &evt,
+	if len(h.eventLog) > maxEvents {
+		h.eventLog = h.eventLog[len(h.eventLog)-maxEvents:]
 	}
 	h.mu.Unlock()
 
-	if b, err := json.Marshal(msg); err == nil {
+	if b, err := json.Marshal(h.stateMessage("fsnotify", &evt)); err == nil {
 		_ = h.melody.Broadcast(b)
 	}
 }
 
+// readCurrentState re-reads the config file from disk.
 func (h *Handler) readCurrentState() {
-	configFile := h.config.ConfigFileUsed()
-	if configFile != "" {
-		if content, err := os.ReadFile(configFile); err == nil {
-			h.rawContent = string(content)
-		}
-	}
-
 	if err := h.config.ReadInConfig(); err != nil {
-		logger.Log.Info("[dynconfig] reading config in current state", "error", err)
+		logger.Log.Info("[dynconfig] config file not readable", "error", err.Error())
+		return
 	}
-
-	var parsed map[string]any
-	if err := h.config.Unmarshal(&parsed); err == nil {
-		h.example = parsed
-	}
-}
-
-func (h *Handler) formatConfigJSONLocked() string {
-	b, err := json.MarshalIndent(h.example, "", "  ")
+	raw, err := os.ReadFile(h.config.ConfigFileUsed())
 	if err != nil {
-		return "{}"
+		logger.Log.Error(err, "[dynconfig] reading config file")
+		return
 	}
-	return string(b)
+	var parsed map[string]any
+	if err := h.config.Unmarshal(&parsed); err != nil {
+		logger.Log.Error(err, "[dynconfig] parsing config file")
+		return
+	}
+
+	h.mu.Lock()
+	h.rawContent = string(raw)
+	h.example = parsed
+	h.mu.Unlock()
 }
 
-// Close implements graceful shutdown.
+// stateMessage builds a snapshot of the current state.
+// For "init" messages it includes the whole event log.
+func (h *Handler) stateMessage(msgType string, evt *FsEvent) StateMessage {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	configJSON, err := json.MarshalIndent(h.example, "", "  ")
+	if err != nil {
+		configJSON = []byte("{}")
+	}
+	msg := StateMessage{
+		Type:          msgType,
+		RawContent:    h.rawContent,
+		ConfigJSON:    string(configJSON),
+		ConfigMapName: h.configMapName,
+		Namespace:     h.namespace,
+		InCluster:     h.kubeClient != nil,
+		Event:         evt,
+	}
+	if msgType == "init" {
+		msg.Events = append([]FsEvent(nil), h.eventLog...) // copy while locked
+	}
+	return msg
+}
+
+// Close implements handler.Closer.
 func (h *Handler) Close() error {
-	if h.cancelCtx != nil {
-		h.cancelCtx()
-	}
-	if h.watcher != nil {
-		_ = h.watcher.Close()
-	}
-	if h.melody != nil {
-		_ = h.melody.Close()
-	}
-	return nil
+	return h.melody.Close()
 }
 
 // Ensure Handler implements handler.Handler and handler.Closer.

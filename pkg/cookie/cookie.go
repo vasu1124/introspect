@@ -1,17 +1,19 @@
+// Package cookie demonstrates HTTP cookies: the form sets one, and the page
+// lists every cookie the browser sends back.
 package cookie
 
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/vasu1124/introspect/pkg/assets"
 	"github.com/vasu1124/introspect/pkg/handler"
 	"github.com/vasu1124/introspect/pkg/logger"
-	"github.com/vasu1124/introspect/pkg/version"
 )
 
-// Handler implements server.Handler for the cookie endpoint.
+// Handler implements handler.Handler for the cookie endpoint.
 type Handler struct{}
 
 // New creates a new cookie handler.
@@ -19,43 +21,46 @@ func New() *Handler {
 	return &Handler{}
 }
 
-// Name implements server.Handler.
+// Name implements handler.Handler.
 func (h *Handler) Name() string {
 	return "cookie"
 }
 
-// RegisterRoutes implements server.Handler.
+// RegisterRoutes implements handler.Handler.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, ctx context.Context) {
-	mux.HandleFunc("/cookie", h.ServeHTTP)
+	mux.HandleFunc("GET /cookie", h.showCookies)
+	mux.HandleFunc("POST /cookie", h.setCookie)
 	logger.Log.Info("[cookie] registered /cookie")
 }
 
-// ServeHTTP handles the cookie request.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	err := r.ParseForm()
-	if err != nil {
-		logger.Log.Error(err, "[cookie] can't parse form")
-	}
-
-	if r.Form["cookie"] != nil && r.Form["value"] != nil && r.Form["expiry"] != nil &&
-		r.Form["cookie"][0] != "" && r.Form["value"][0] != "" && r.Form["expiry"][0] != "" {
-
-		expsec, err := time.ParseDuration(r.Form["expiry"][0] + "s")
-		if err != nil {
-			expsec = 60 * time.Second
+// setCookie handles the form: it sets the cookie, then redirects back.
+func (h *Handler) setCookie(w http.ResponseWriter, r *http.Request) {
+	name := r.FormValue("cookie")
+	value := r.FormValue("value")
+	if name != "" && value != "" {
+		seconds, err := strconv.Atoi(r.FormValue("expiry"))
+		if err != nil || seconds <= 0 {
+			seconds = 60
 		}
-		cookie := http.Cookie{Name: r.Form["cookie"][0], Value: r.Form["value"][0], Expires: time.Now().Add(expsec)}
-		http.SetCookie(w, &cookie)
-
-		http.Redirect(w, r, "/cookie", http.StatusMovedPermanently)
-		return
+		http.SetCookie(w, &http.Cookie{
+			Name:    name,
+			Value:   value,
+			Expires: time.Now().Add(time.Duration(seconds) * time.Second),
+		})
 	}
 
+	// 303 See Other: "the POST worked, now GET this page".
+	// (A 301 would be cached by the browser as a permanent redirect.)
+	http.Redirect(w, r, "/cookie", http.StatusSeeOther)
+}
+
+// showCookies lists the cookies the browser sent with this request.
+func (h *Handler) showCookies(w http.ResponseWriter, r *http.Request) {
 	data := struct {
 		assets.CommonData
 		Cookie []*http.Cookie
 	}{
-		CommonData: assets.CommonData{Version: version.Version, Flag: version.Flag},
+		CommonData: assets.Common(),
 		Cookie:     r.Cookies(),
 	}
 

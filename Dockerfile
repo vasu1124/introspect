@@ -2,22 +2,29 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# --- build stage: compile a static Go binary ---------------------------------
 FROM golang:1.27-alpine AS builder
-ARG gitVersion=0.0.0-dev
-ARG gitCommit=0000000000000000000000000000000000000000
-ARG gitTreeState="dirty"
+ARG gitCommit=dev
+ARG gitTreeState=dirty
 
 WORKDIR /introspect
-# RUN GO111MODULE=off go get github.com/go-delve/delve/cmd/dlv
+# Download dependencies first, so this layer is cached when only code changes.
 COPY go.* ./
+RUN go mod download
 COPY cmd cmd
 COPY pkg pkg
-COPY .env ./ 
-RUN buildDate=$(date -I'seconds'); \
-    go build \
+
+# .git is not copied into the image, so Go cannot embed the commit itself;
+# pass it in with -ldflags -X instead. The version number comes from
+# pkg/version (bumped by release-please).
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-s -w \
+      -X github.com/vasu1124/introspect/pkg/version.gitCommit=${gitCommit} \
+      -X github.com/vasu1124/introspect/pkg/version.gitTreeState=${gitTreeState} \
+      -X github.com/vasu1124/introspect/pkg/version.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     -o introspect-linux ./cmd
 
-# final stage
+# --- final stage: small runtime image ---------------------------------------
 FROM alpine:3
 LABEL maintainer="vasu1124@actvirtual.com" \
     immutable.labels=true \
@@ -29,20 +36,17 @@ LABEL maintainer="vasu1124@actvirtual.com" \
     com.actvirtual.quality="evaluation" \
     com.actvirtual.product="DemoSuite"
 
+# ca-certificates: to talk to TLS endpoints. The binary is static, so
+# nothing else is needed.
+RUN apk --no-cache add ca-certificates
+
 WORKDIR /introspect
-RUN apk --no-cache add --update bash ca-certificates libc6-compat \
-    && rm -rf /var/cache/apk/*
-# COPY --from=builder /go/bin/dlv ./
 COPY --from=builder /introspect/introspect-linux ./
 COPY tmpl tmpl
 COPY css css
 
+# Don't run as root inside the container.
+USER 65532:65532
+
 EXPOSE 9090 9443
 CMD ["./introspect-linux"]
-
-# If you want to use the debugger, you need to modify  the
-# container and point it to the "dlv debug" command:
-# Start the "dlv debug" server on port 3000 of the container. (Note that the
-# application process will NOT start until the debugger is attached.)
-# EXPOSE 3000
-# CMD ["./dlv", "debug", "./cmd",  "--api-version=2", "--headless", "--listen=:3000", "--log"]

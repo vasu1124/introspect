@@ -27,22 +27,23 @@ var rootCmd = &cobra.Command{
 	Use:   "introspect",
 	Short: "introspect your Kubernetes environment",
 	Long:  `introspect demonstrates a containerised application in Kubernetes`,
+	// Runs before every subcommand, after the command line has been parsed.
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		bindFlags(cmd)
+		// Re-create the logger now that --log-level / --development are known.
+		logger.InitZap()
 	},
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
-
+	// "introspect" with no subcommand behaves like "introspect server".
 	cmd, _, err := rootCmd.Find(os.Args[1:])
-	// default cmd if no cmd is given
 	if err == nil && cmd.Use == rootCmd.Use && cmd.Flags().Parse(os.Args[1:]) != pflag.ErrHelp {
 		args := append([]string{serverCmd.Use}, os.Args[1:]...)
 		rootCmd.SetArgs(args)
 	}
-
-	logger.InitZap()
 
 	cobra.CheckErr(rootCmd.Execute())
 }
@@ -51,7 +52,7 @@ func init() {
 	cobra.OnInitialize(initConfig)
 
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is ./"+defaultConfigFilename+".yaml)")
-	rootCmd.PersistentFlags().BoolVar(&config.Default.Development, "development", config.Default.Development, "Log development or production (default) mode")
+	rootCmd.PersistentFlags().BoolVar(&config.Default.Development, "development", config.Default.Development, "Log development or production (default) mode; also reloads HTML templates on every request")
 	rootCmd.PersistentFlags().StringVar(&config.Default.LogLevel, "log-level", config.Default.LogLevel, "Log level to configure the verbosity of logging [debug|info|warn|error|fatal|panic]")
 }
 
@@ -76,14 +77,14 @@ func initConfig() {
 	}
 }
 
-// Bind each cobra flag to its associated viper configuration (config file and environment variable)
-func bindFlags(cmd *cobra.Command, args []string) {
-	cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
-
-		// Apply the viper config value to the flag when the flag is not set and viper has a value
+// bindFlags copies values from the config file / environment into every flag
+// the user did not set explicitly on the command line.
+// cmd.Flags() includes the persistent flags inherited from rootCmd.
+func bindFlags(cmd *cobra.Command) {
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
 		if !f.Changed && viper.IsSet(f.Name) {
 			val := viper.Get(f.Name)
-			cmd.Flags().Set(f.Name, fmt.Sprintf("%v", val))
+			_ = cmd.Flags().Set(f.Name, fmt.Sprintf("%v", val))
 		}
 	})
 }
