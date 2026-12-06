@@ -6,3 +6,8 @@ Source: https://github.com/vasu1124/introspect
 Files: **
 Copyright: 2018 vasu1124 <vasu1124@actvirtual.com>
 License: GPL-3.0-or-later
+
+Files: css/fonts/Excalifont-*.woff2
+Copyright: 2024 Excalidraw; Your Own Font Foundry (Virgil); Ján Filípek / DizajnDesign (Excalifont)
+License: OFL-1.1
+Comment: Excalifont from https://github.com/excalidraw/excalidraw (packages/excalidraw/fonts/Excalifont), unmodified Latin subsets.

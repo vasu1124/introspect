@@ -1,0 +1,366 @@
+/*
+ * "Sketch" theme: white paper, ink lines and pastel fills, like a drawing in
+ * Excalidraw (https://excalidraw.com).
+ *
+ * How it works
+ * ------------
+ * The pages are styled with Tailwind utility classes for the default dark
+ * theme (e.g. "text-gray-300", "bg-emerald-500/20"). Instead of changing every
+ * template, this file re-colours those classes, but only while the page has
+ * <html data-theme="sketch"> (set by the theme picker, see css/theme.js).
+ *
+ * - [class^="text-red-"], [class*=" text-red-"] match a class that *starts*
+ *   with "text-red-". Prefixed variants such as "hover:text-red-300" are not
+ *   matched, so hover colours don't leak into the normal state.
+ * - Every rule starts with html[data-theme="sketch"], which makes it more
+ *   specific than Tailwind's own single-class rules, so it wins without
+ *   !important.
+ * - The wobbly borders are a normal border, bent by an SVG filter
+ *   (#sketch-rough, defined in tmpl/layout.html).
+ */
+
+/* ----------------------------------------------------------------------------
+ * Fonts: Excalifont (Excalidraw's hand-drawn font, SIL OFL 1.1, see
+ * .reuse/dep5) for letters, Courier New for digits.
+ *
+ * "Sketch Digits" only covers U+0030-0039 (the digits 0-9) via unicode-range.
+ * Because it comes first in the font-family list, the browser takes the digits
+ * from it and every other character from Excalifont.
+ * ------------------------------------------------------------------------- */
+@font-face {
+    font-family: "Sketch Digits";
+    src: local("Courier New"), local("CourierNewPSMT"), local("Courier"),
+         local("Liberation Mono"), local("Cousine"), local("Nimbus Mono PS");
+    unicode-range: U+0030-0039;
+    font-weight: 400;
+}
+
+@font-face {
+    font-family: "Sketch Digits";
+    src: local("Courier New Bold"), local("CourierNewPS-BoldMT"), local("Courier Bold"),
+         local("Liberation Mono Bold"), local("Cousine Bold");
+    unicode-range: U+0030-0039;
+    font-weight: 700;
+}
+
+@font-face {
+    font-family: "Excalifont";
+    src: url("/css/fonts/Excalifont-Latin.woff2") format("woff2");
+    unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC,
+                   U+2013-2014, U+2018-201A, U+201C-201E, U+2020-2022, U+2026, U+2039-203A, U+20AC;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Excalifont";
+    src: url("/css/fonts/Excalifont-LatinExt.woff2") format("woff2");
+    unicode-range: U+100-130, U+132-137, U+139-149, U+14C-151, U+154-17E, U+192, U+1FC-1FF, U+218-21B;
+    font-display: swap;
+}
+
+/* ----------------------------------------------------------------------------
+ * Paper, ink and type
+ * ------------------------------------------------------------------------- */
+html[data-theme="sketch"] {
+    --sk-paper: #ffffff;
+    --sk-ink: #1e1e1e;      /* Excalidraw's default stroke colour */
+    --sk-muted: #495057;
+    --sk-faint: #868e96;
+    --sk-line: #ced4da;     /* light separators */
+    --sk-hover: #f1f3f5;
+    /* Slightly uneven corners: each corner gets a different radius. */
+    --sk-radius: 14px 6px 16px 5px / 6px 16px 5px 14px;
+    --sk-radius-sm: 6px 3px 7px 3px / 3px 7px 3px 6px;
+    color-scheme: light;
+}
+
+html[data-theme="sketch"] body {
+    background: var(--sk-paper);
+    color: var(--sk-ink);
+    font-family: "Sketch Digits", "Excalifont", "Segoe Print", "Comic Sans MS", cursive;
+}
+
+/* Excalifont has a single weight; synthetic bold looks smeared, so use
+ * size instead of weight for emphasis. */
+html[data-theme="sketch"] :is(.font-bold, .font-semibold, .font-medium, th) {
+    font-weight: 400;
+}
+
+/* Values, code, logs: all Courier New. */
+html[data-theme="sketch"] :is(.font-mono, code, pre, kbd, samp) {
+    font-family: "Courier New", Courier, "Liberation Mono", monospace;
+}
+
+/* ----------------------------------------------------------------------------
+ * Greys: white text on dark becomes ink on white
+ * ------------------------------------------------------------------------- */
+html[data-theme="sketch"] :is([class^="text-white"], [class*=" text-white"],
+    [class^="text-gray-1"], [class*=" text-gray-1"], [class^="text-gray-2"], [class*=" text-gray-2"],
+    [class^="text-gray-3"], [class*=" text-gray-3"]) {
+    color: var(--sk-ink);
+}
+
+html[data-theme="sketch"] :is([class^="text-gray-4"], [class*=" text-gray-4"],
+    [class^="text-gray-5"], [class*=" text-gray-5"]) {
+    color: var(--sk-muted);
+}
+
+html[data-theme="sketch"] :is([class^="text-gray-6"], [class*=" text-gray-6"],
+    [class^="text-gray-7"], [class*=" text-gray-7"]) {
+    color: var(--sk-faint);
+}
+
+/* Dark panels become paper; mid greys (switch tracks, inactive bars) light grey. */
+html[data-theme="sketch"] :is([class^="bg-gray-8"], [class*=" bg-gray-8"],
+    [class^="bg-gray-9"], [class*=" bg-gray-9"], [class^="bg-white/"], [class*=" bg-white/"]) {
+    background-color: var(--sk-paper);
+}
+
+html[data-theme="sketch"] :is([class^="bg-gray-5"], [class*=" bg-gray-5"],
+    [class^="bg-gray-6"], [class*=" bg-gray-6"], [class^="bg-gray-7"], [class*=" bg-gray-7"]) {
+    background-color: #e9ecef;
+}
+
+html[data-theme="sketch"] :is([class^="border-gray-4"], [class*=" border-gray-4"],
+    [class^="border-gray-5"], [class*=" border-gray-5"], [class^="border-gray-6"], [class*=" border-gray-6"]) {
+    border-color: var(--sk-ink);
+}
+
+html[data-theme="sketch"] :is([class^="border-gray-7"], [class*=" border-gray-7"],
+    [class^="border-gray-8"], [class*=" border-gray-8"], [class^="border-gray-9"], [class*=" border-gray-9"]) {
+    border-color: var(--sk-line);
+}
+
+html[data-theme="sketch"] [class*="divide-gray-"] > :not([hidden]) ~ :not([hidden]) {
+    border-color: var(--sk-line);
+}
+
+/* Dark hover backgrounds (e.g. "hover:bg-gray-900/80" on log rows) would put
+ * ink on near-black; use a light grey instead. */
+html[data-theme="sketch"] :is([class*="hover:bg-gray-"], [class*="hover:bg-white/"]):hover {
+    background-color: var(--sk-hover);
+}
+
+/* Selected text: a yellow highlighter stroke. */
+html[data-theme="sketch"] ::selection {
+    background-color: #ffec99;
+    color: var(--sk-ink);
+}
+
+html[data-theme="sketch"] ::placeholder {
+    color: var(--sk-faint);
+}
+
+/* ----------------------------------------------------------------------------
+ * Colour families: Tailwind hues -> Excalidraw palette
+ * (ink = stroke/text colour, fill = the light "background" swatch)
+ * Generated from a list of hues; edit both columns together.
+ * ------------------------------------------------------------------------- */
+/* red: red rose */
+html[data-theme="sketch"] :is([class^="text-red-"], [class*=" text-red-"], [class^="text-rose-"], [class*=" text-rose-"]) { color: #e03131; }
+html[data-theme="sketch"] :is([class^="border-red-"], [class*=" border-red-"], [class^="border-rose-"], [class*=" border-rose-"]) { border-color: #e03131; }
+html[data-theme="sketch"] :is([class^="bg-red-"], [class*=" bg-red-"], [class^="bg-rose-"], [class*=" bg-rose-"]) { background-color: #ffc9c9; }
+html[data-theme="sketch"] :is([class~="bg-red-400"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-rose-400"], [class~="bg-rose-500"], [class~="bg-rose-600"]) { background-color: #e03131; }
+html[data-theme="sketch"] :is([class^="from-red-"], [class*=" from-red-"], [class^="from-rose-"], [class*=" from-rose-"]) { --sk-fill: #ffc9c9; --sk-hue: #e03131; }
+
+/* pink: pink */
+html[data-theme="sketch"] :is([class^="text-pink-"], [class*=" text-pink-"]) { color: #c2255c; }
+html[data-theme="sketch"] :is([class^="border-pink-"], [class*=" border-pink-"]) { border-color: #c2255c; }
+html[data-theme="sketch"] :is([class^="bg-pink-"], [class*=" bg-pink-"]) { background-color: #fcc2d7; }
+html[data-theme="sketch"] :is([class~="bg-pink-400"], [class~="bg-pink-500"], [class~="bg-pink-600"]) { background-color: #c2255c; }
+html[data-theme="sketch"] :is([class^="from-pink-"], [class*=" from-pink-"]) { --sk-fill: #fcc2d7; --sk-hue: #c2255c; }
+
+/* grape: fuchsia accent */
+html[data-theme="sketch"] :is([class^="text-fuchsia-"], [class*=" text-fuchsia-"], [class^="text-accent-"], [class*=" text-accent-"]) { color: #9c36b5; }
+html[data-theme="sketch"] :is([class^="border-fuchsia-"], [class*=" border-fuchsia-"], [class^="border-accent-"], [class*=" border-accent-"]) { border-color: #9c36b5; }
+html[data-theme="sketch"] :is([class^="bg-fuchsia-"], [class*=" bg-fuchsia-"], [class^="bg-accent-"], [class*=" bg-accent-"]) { background-color: #eebefa; }
+html[data-theme="sketch"] :is([class~="bg-fuchsia-400"], [class~="bg-fuchsia-500"], [class~="bg-fuchsia-600"], [class~="bg-accent-400"], [class~="bg-accent-500"], [class~="bg-accent-600"]) { background-color: #9c36b5; }
+html[data-theme="sketch"] :is([class^="from-fuchsia-"], [class*=" from-fuchsia-"], [class^="from-accent-"], [class*=" from-accent-"]) { --sk-fill: #eebefa; --sk-hue: #9c36b5; }
+
+/* violet: purple violet indigo */
+html[data-theme="sketch"] :is([class^="text-purple-"], [class*=" text-purple-"], [class^="text-violet-"], [class*=" text-violet-"], [class^="text-indigo-"], [class*=" text-indigo-"]) { color: #6741d9; }
+html[data-theme="sketch"] :is([class^="border-purple-"], [class*=" border-purple-"], [class^="border-violet-"], [class*=" border-violet-"], [class^="border-indigo-"], [class*=" border-indigo-"]) { border-color: #6741d9; }
+html[data-theme="sketch"] :is([class^="bg-purple-"], [class*=" bg-purple-"], [class^="bg-violet-"], [class*=" bg-violet-"], [class^="bg-indigo-"], [class*=" bg-indigo-"]) { background-color: #d0bfff; }
+html[data-theme="sketch"] :is([class~="bg-purple-400"], [class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-violet-400"], [class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-indigo-400"], [class~="bg-indigo-500"], [class~="bg-indigo-600"]) { background-color: #6741d9; }
+html[data-theme="sketch"] :is([class^="from-purple-"], [class*=" from-purple-"], [class^="from-violet-"], [class*=" from-violet-"], [class^="from-indigo-"], [class*=" from-indigo-"]) { --sk-fill: #d0bfff; --sk-hue: #6741d9; }
+
+/* blue: blue sky primary */
+html[data-theme="sketch"] :is([class^="text-blue-"], [class*=" text-blue-"], [class^="text-sky-"], [class*=" text-sky-"], [class^="text-primary-"], [class*=" text-primary-"]) { color: #1971c2; }
+html[data-theme="sketch"] :is([class^="border-blue-"], [class*=" border-blue-"], [class^="border-sky-"], [class*=" border-sky-"], [class^="border-primary-"], [class*=" border-primary-"]) { border-color: #1971c2; }
+html[data-theme="sketch"] :is([class^="bg-blue-"], [class*=" bg-blue-"], [class^="bg-sky-"], [class*=" bg-sky-"], [class^="bg-primary-"], [class*=" bg-primary-"]) { background-color: #a5d8ff; }
+html[data-theme="sketch"] :is([class~="bg-blue-400"], [class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-sky-400"], [class~="bg-sky-500"], [class~="bg-sky-600"], [class~="bg-primary-400"], [class~="bg-primary-500"], [class~="bg-primary-600"]) { background-color: #1971c2; }
+html[data-theme="sketch"] :is([class^="from-blue-"], [class*=" from-blue-"], [class^="from-sky-"], [class*=" from-sky-"], [class^="from-primary-"], [class*=" from-primary-"]) { --sk-fill: #a5d8ff; --sk-hue: #1971c2; }
+
+/* cyan: cyan */
+html[data-theme="sketch"] :is([class^="text-cyan-"], [class*=" text-cyan-"]) { color: #0c8599; }
+html[data-theme="sketch"] :is([class^="border-cyan-"], [class*=" border-cyan-"]) { border-color: #0c8599; }
+html[data-theme="sketch"] :is([class^="bg-cyan-"], [class*=" bg-cyan-"]) { background-color: #99e9f2; }
+html[data-theme="sketch"] :is([class~="bg-cyan-400"], [class~="bg-cyan-500"], [class~="bg-cyan-600"]) { background-color: #0c8599; }
+html[data-theme="sketch"] :is([class^="from-cyan-"], [class*=" from-cyan-"]) { --sk-fill: #99e9f2; --sk-hue: #0c8599; }
+
+/* teal: teal */
+html[data-theme="sketch"] :is([class^="text-teal-"], [class*=" text-teal-"]) { color: #099268; }
+html[data-theme="sketch"] :is([class^="border-teal-"], [class*=" border-teal-"]) { border-color: #099268; }
+html[data-theme="sketch"] :is([class^="bg-teal-"], [class*=" bg-teal-"]) { background-color: #96f2d7; }
+html[data-theme="sketch"] :is([class~="bg-teal-400"], [class~="bg-teal-500"], [class~="bg-teal-600"]) { background-color: #099268; }
+html[data-theme="sketch"] :is([class^="from-teal-"], [class*=" from-teal-"]) { --sk-fill: #96f2d7; --sk-hue: #099268; }
+
+/* green: green emerald lime */
+html[data-theme="sketch"] :is([class^="text-green-"], [class*=" text-green-"], [class^="text-emerald-"], [class*=" text-emerald-"], [class^="text-lime-"], [class*=" text-lime-"]) { color: #2f9e44; }
+html[data-theme="sketch"] :is([class^="border-green-"], [class*=" border-green-"], [class^="border-emerald-"], [class*=" border-emerald-"], [class^="border-lime-"], [class*=" border-lime-"]) { border-color: #2f9e44; }
+html[data-theme="sketch"] :is([class^="bg-green-"], [class*=" bg-green-"], [class^="bg-emerald-"], [class*=" bg-emerald-"], [class^="bg-lime-"], [class*=" bg-lime-"]) { background-color: #b2f2bb; }
+html[data-theme="sketch"] :is([class~="bg-green-400"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-emerald-400"], [class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-lime-400"], [class~="bg-lime-500"], [class~="bg-lime-600"]) { background-color: #2f9e44; }
+html[data-theme="sketch"] :is([class^="from-green-"], [class*=" from-green-"], [class^="from-emerald-"], [class*=" from-emerald-"], [class^="from-lime-"], [class*=" from-lime-"]) { --sk-fill: #b2f2bb; --sk-hue: #2f9e44; }
+
+/* yellow: yellow amber */
+html[data-theme="sketch"] :is([class^="text-yellow-"], [class*=" text-yellow-"], [class^="text-amber-"], [class*=" text-amber-"]) { color: #f08c00; }
+html[data-theme="sketch"] :is([class^="border-yellow-"], [class*=" border-yellow-"], [class^="border-amber-"], [class*=" border-amber-"]) { border-color: #f08c00; }
+html[data-theme="sketch"] :is([class^="bg-yellow-"], [class*=" bg-yellow-"], [class^="bg-amber-"], [class*=" bg-amber-"]) { background-color: #ffec99; }
+html[data-theme="sketch"] :is([class~="bg-yellow-400"], [class~="bg-yellow-500"], [class~="bg-yellow-600"], [class~="bg-amber-400"], [class~="bg-amber-500"], [class~="bg-amber-600"]) { background-color: #f08c00; }
+html[data-theme="sketch"] :is([class^="from-yellow-"], [class*=" from-yellow-"], [class^="from-amber-"], [class*=" from-amber-"]) { --sk-fill: #ffec99; --sk-hue: #f08c00; }
+
+/* orange: orange */
+html[data-theme="sketch"] :is([class^="text-orange-"], [class*=" text-orange-"]) { color: #e8590c; }
+html[data-theme="sketch"] :is([class^="border-orange-"], [class*=" border-orange-"]) { border-color: #e8590c; }
+html[data-theme="sketch"] :is([class^="bg-orange-"], [class*=" bg-orange-"]) { background-color: #ffd8a8; }
+html[data-theme="sketch"] :is([class~="bg-orange-400"], [class~="bg-orange-500"], [class~="bg-orange-600"]) { background-color: #e8590c; }
+html[data-theme="sketch"] :is([class^="from-orange-"], [class*=" from-orange-"]) { --sk-fill: #ffd8a8; --sk-hue: #e8590c; }
+
+/* Grey gradients (neutral tiles) become a light grey fill. */
+html[data-theme="sketch"] :is([class^="from-gray-"], [class*=" from-gray-"]) { --sk-fill: #f8f9fa; --sk-hue: #868e96; }
+
+/* Active tabs/buttons (solid colour + white text) keep white text. */
+html[data-theme="sketch"] :is([class~="bg-purple-600"], [class~="bg-primary-600"])[class~="text-white"] {
+    color: #ffffff;
+}
+
+/* ----------------------------------------------------------------------------
+ * Shapes
+ * ------------------------------------------------------------------------- */
+
+/* No glow, blur or drop shadows: Excalidraw drawings are flat. */
+html[data-theme="sketch"] :is([class^="shadow"], [class*=" shadow"]) {
+    box-shadow: none;
+}
+
+/* Cards: paper with a hand-drawn double stroke. The two strokes are drawn by
+ * ::before/::after so the SVG filter bends only the lines, not the text. */
+html[data-theme="sketch"] .glass {
+    background: var(--sk-paper);
+    backdrop-filter: none;
+    border-color: transparent;
+    border-radius: var(--sk-radius);
+}
+
+html[data-theme="sketch"] .glass:not(.sticky) {
+    position: relative;
+}
+
+html[data-theme="sketch"] .glass:not(.sticky)::before,
+html[data-theme="sketch"] .glass:not(.sticky)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--sk-ink);
+    border-radius: inherit;
+    pointer-events: none;
+    filter: url(#sketch-rough);
+}
+
+/* The second, fainter stroke is shifted a little, like rough.js draws it. */
+html[data-theme="sketch"] .glass:not(.sticky)::after {
+    inset: 2px -1px -1px 2px;
+    border-width: 1px;
+    opacity: 0.45;
+    filter: url(#sketch-rough-2);
+}
+
+html[data-theme="sketch"] a.glass:hover {
+    background: var(--sk-hover);
+}
+
+/* The top navigation bar: paper with an ink line underneath. */
+html[data-theme="sketch"] nav.glass {
+    border-radius: 0;
+    border-bottom: 2px solid var(--sk-ink);
+}
+
+/* Gradients become a flat pastel fill in the colour of their "from-" class. */
+html[data-theme="sketch"] [class*="bg-gradient-to-"] {
+    background-image: none;
+    background-color: var(--sk-fill, #a5d8ff);
+}
+
+/* Icon tiles and gradient buttons get an ink outline. */
+html[data-theme="sketch"] [class*="bg-gradient-to-"]:is(.rounded-lg, .rounded-xl, .rounded-2xl, a, button) {
+    border: 2px solid var(--sk-ink);
+    border-radius: var(--sk-radius-sm);
+    color: var(--sk-ink);
+}
+
+/* Progress bars: hachure (diagonal hatching), Excalidraw's default fill. */
+html[data-theme="sketch"] .rounded-full[class*="bg-gradient-to-"] {
+    background-color: var(--sk-fill, #a5d8ff);
+    background-image: repeating-linear-gradient(-45deg,
+        var(--sk-hue, #1971c2) 0 1.5px, transparent 1.5px 6px);
+}
+
+/* Gradient text (headings, logo) becomes plain ink. */
+html[data-theme="sketch"] :is(.bg-clip-text, .gradient-text) {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--sk-ink);
+}
+
+/* Buttons with a background: ink outline, uneven corners, a small offset
+ * "lift" on hover. */
+html[data-theme="sketch"] :is(button, input[type="submit"]):is([class^="bg-"], [class*=" bg-"]) {
+    border: 2px solid var(--sk-ink);
+    border-radius: var(--sk-radius-sm);
+}
+
+html[data-theme="sketch"] :is(button, input[type="submit"], a[class*="bg-gradient-to-"]):hover:not(:disabled) {
+    box-shadow: 2px 2px 0 var(--sk-ink);
+    transform: translate(-1px, -1px);
+}
+
+/* Form fields */
+html[data-theme="sketch"] :is(input:not([type="radio"], [type="checkbox"], [type="submit"]), select, textarea) {
+    background-color: var(--sk-paper);
+    color: var(--sk-ink);
+    border: 2px solid var(--sk-ink);
+    border-radius: var(--sk-radius-sm);
+}
+
+/* Toggles and radio cards driven by a hidden "peer" input
+ * (Tailwind's peer-checked: classes): checked = pastel fill + ink outline. */
+html[data-theme="sketch"] .peer:checked ~ :is([class*="peer-checked:bg-green-"], [class*="peer-checked:bg-emerald-"]) {
+    background-color: #b2f2bb;
+    border-color: var(--sk-ink);
+}
+
+html[data-theme="sketch"] .peer:checked ~ [class*="peer-checked:bg-red-"] {
+    background-color: #ffc9c9;
+    border-color: var(--sk-ink);
+}
+
+/* Switch knob */
+html[data-theme="sketch"] label .absolute.bg-white.rounded-full {
+    border: 2px solid var(--sk-ink);
+}
+
+/* Mandelbrot image: framed like a pasted picture. */
+html[data-theme="sketch"] .fractal-image {
+    box-shadow: none;
+    border: 2px solid var(--sk-ink);
+    border-radius: var(--sk-radius-sm);
+}
+
+/* Scrollbars */
+html[data-theme="sketch"] ::-webkit-scrollbar-track {
+    background: var(--sk-hover);
+}
+
+html[data-theme="sketch"] ::-webkit-scrollbar-thumb {
+    background: #adb5bd;
+}

@@ -243,7 +243,7 @@ function renderLogs() {
     // Source / UserAgent pill
     const isKube = (log.userAgent || '').includes('kube-probe');
     const sourceClass = isKube ? 'bg-blue-500/20 text-blue-300 border-blue-500/30' : 'bg-gray-800/80 text-gray-400 border-gray-700';
-    const sourceLabel = isKube ? 'kubelet probe' : (log.remoteIp ? log.remoteIp.split(':')[0] : 'client');
+    const sourceLabel = isKube ? 'kubelet probe' : (hostOf(log.remoteIp) || 'client');
 
     return `
       <div class="log-entry-row py-1.5 px-2.5 rounded hover:bg-gray-900/80 transition flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
@@ -266,6 +266,15 @@ function renderLogs() {
   if (autoScroll) {
     container.scrollTop = container.scrollHeight;
   }
+}
+
+// hostOf strips the port from a "host:port" address.
+// IPv6 addresses contain colons themselves and come in brackets: "[::1]:4321" -> "::1".
+function hostOf(addr) {
+  if (!addr) return '';
+  if (addr.startsWith('[')) return addr.slice(1, addr.indexOf(']'));
+  const colon = addr.lastIndexOf(':');
+  return colon > 0 ? addr.slice(0, colon) : addr;
 }
 
 function escapeHtml(str) {
@@ -461,7 +470,7 @@ function handleProbeEvent(log) {
 
   updateFailurePips(key);
 
-  const source = (log.userAgent || '').includes('kube-probe') ? 'kubelet' : (log.remoteIp ? log.remoteIp.split(':')[0] : 'client');
+  const source = (log.userAgent || '').includes('kube-probe') ? 'kubelet' : (hostOf(log.remoteIp) || 'client');
   const latencyTxt = latencyMs !== null ? fmtLatencyHuman(latencyMs) : 'unknown';
   const clock = fmtClock(now);
 

@@ -6,6 +6,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{block "title" .}}Introspect{{end}}</title>
 
+    <!-- Apply the saved theme before anything is drawn (see css/theme.js). -->
+    <script>
+        try {
+            document.documentElement.dataset.theme = localStorage.getItem('introspect-theme') || 'dark';
+        } catch (e) {
+            document.documentElement.dataset.theme = 'dark';
+        }
+    </script>
+
     <!-- Tailwind CSS -->
     <script src="/css/tailwindcss.js"></script>
 
@@ -67,6 +76,11 @@
     </script>
 
     <style>
+        /* Default (dark) theme: native controls like <select> dropdowns render dark too. */
+        html[data-theme="dark"] {
+            color-scheme: dark;
+        }
+
         /* Custom scrollbar */
         ::-webkit-scrollbar {
             width: 10px;
@@ -127,10 +141,26 @@
         }
     </style>
 
+    <!-- Optional themes; each only applies while <html data-theme="..."> matches. -->
+    <link rel="stylesheet" href="/css/theme-sketch.css">
+
     {{block "head" .}}{{end}}
 </head>
 
 <body class="min-h-screen text-gray-100">
+    <!-- SVG filters that make straight borders look hand-drawn (used by the sketch theme).
+         feTurbulence makes random noise, feDisplacementMap uses it to wobble the line. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
+        <filter id="sketch-rough">
+            <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="3" />
+            <feDisplacementMap in="SourceGraphic" scale="4" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+        <filter id="sketch-rough-2">
+            <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="11" />
+            <feDisplacementMap in="SourceGraphic" scale="5" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+    </svg>
+
     <!-- Navigation -->
     <nav class="glass sticky top-0 z-50 border-b border-gray-700/50">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -158,9 +188,21 @@
                 </div>
 
                 <div class="flex items-center space-x-4">
-                    <a href="/"
-                        class="px-3 py-2 rounded-lg text-sm font-medium text-gray-300 hover:text-white hover:bg-white/10 transition-all duration-200">
-                        Menu
+                    <label class="flex items-center space-x-2 text-sm text-gray-400">
+                        <span class="hidden sm:inline">Theme</span>
+                        <select id="theme-select" aria-label="Theme"
+                            class="bg-gray-800/50 border border-gray-700 text-gray-200 text-sm rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-primary-500">
+                            <option value="dark">Dark</option>
+                            <option value="sketch">Sketch</option>
+                        </select>
+                    </label>
+                    <a href="/" title="Menu" aria-label="Menu"
+                        class="p-2 rounded-lg text-gray-300 hover:text-white hover:bg-white/10 transition-all duration-200">
+                        <!-- 2x2 grid icon = the feature menu -->
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 5a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1V5zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zm10 0a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+                        </svg>
                     </a>
                 </div>
             </div>
@@ -193,6 +235,7 @@
         </div>
     </footer>
 
+    <script src="/css/theme.js"></script>
     {{block "scripts" .}}{{end}}
 </body>
 

@@ -121,6 +121,16 @@ Use `logger.Log` (logr) everywhere:
 - Page data embeds `assets.CommonData`; fill it with `assets.Common()`.
 - Larger page JavaScript lives in `css/<page>.js`, not inline in the template.
 
+### Themes
+- Templates are styled with Tailwind classes for the default **dark** theme.
+- Other themes are plain CSS files that re-colour those classes while
+  `<html data-theme="...">` matches, e.g. `css/theme-sketch.css` (Excalidraw-like:
+  white paper, ink outlines, pastel fills, Excalifont + Courier New digits).
+- The picker in `tmpl/layout.html` + `css/theme.js` stores the choice in `localStorage`.
+- When adding markup, stick to the existing Tailwind colour families
+  (gray, red/rose, green/emerald, blue/primary, …) so every theme maps them.
+- Bundled fonts live in `css/fonts/`; third-party licences are declared in `.reuse/dep5`.
+
 ---
 
 ## 🧪 Testing
