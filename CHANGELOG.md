@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/vasu1124/introspect/compare/1.4.0...1.5.0) (2026-12-06)
+
+
+### Features
+
+* add "Sketch" theme with Excalifont support and theme picker ([9da49bb](https://github.com/vasu1124/introspect/commit/9da49bb36ad6361ab2b1b22027df95729cddb3d5))
+
 ## [1.4.0](https://github.com/vasu1124/introspect/compare/1.3.2...1.4.0) (2026-12-05)
 
 
