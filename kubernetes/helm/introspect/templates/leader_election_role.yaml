@@ -1,21 +1,25 @@
-# permissions to do leader election.
+# what introspect may do in its own namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "introspect.fullname" . }}-lease
 rules:
+# leader election
 - apiGroups:
   - coordination.k8s.io
   resources:
   - leases
   verbs:
   - get
-  - list
-  - watch
   - create
   - update
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
   - patch
-  - delete
 # allow introspect to read its own pod manifest (probe timings for /healthz/ui)
 - apiGroups:
   - ""
@@ -23,4 +27,20 @@ rules:
   - pods
   verbs:
   - get
-
+# the editor on /dynconfig saves to this one ConfigMap
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  resourceNames:
+  - {{ include "introspect.fullname" . }}-dynconfig
+  verbs:
+  - get
+  - update
+# "create" cannot be limited to a name
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - create

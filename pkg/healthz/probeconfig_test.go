@@ -12,12 +12,12 @@ func TestDefaultProbeConfigMatchesDeployment(t *testing.T) {
 	}
 	// Mirror kubernetes/introspect/deployment.yaml
 	wantL := ProbeSpec{
-		Path: "/healthz", Port: 9090, Scheme: "HTTPS",
+		Path: "/healthz", Port: 9090, Scheme: "HTTP",
 		InitialDelaySeconds: 15, PeriodSeconds: 20, TimeoutSeconds: 2,
 		SuccessThreshold: 1, FailureThreshold: 3,
 	}
 	wantR := ProbeSpec{
-		Path: "/healthzr", Port: 9090, Scheme: "HTTPS",
+		Path: "/healthzr", Port: 9090, Scheme: "HTTP",
 		InitialDelaySeconds: 16, PeriodSeconds: 15, TimeoutSeconds: 3,
 		SuccessThreshold: 1, FailureThreshold: 4,
 	}
@@ -37,7 +37,7 @@ func TestDefaultProbeConfigMatchesDeployment(t *testing.T) {
 		"path: /healthz",
 		"path: /healthzr",
 		"port: 9090",
-		"scheme: HTTPS",
+		"scheme: HTTP\n",
 		"initialDelaySeconds: 15",
 		"initialDelaySeconds: 16",
 		"periodSeconds: 20",

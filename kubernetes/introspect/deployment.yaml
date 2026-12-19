@@ -18,6 +18,7 @@ spec:
       annotations:
         traffic.sidecar.istio.io/excludeOutboundPorts: "443"
     spec:
+      serviceAccountName: introspect
       containers:
       - image: introspect:latest
         imagePullPolicy: IfNotPresent

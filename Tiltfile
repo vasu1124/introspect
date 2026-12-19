@@ -235,6 +235,7 @@ k8s_resource(workload='introspect', objects=[
   'introspect-config:configmap',
   'introspect-dynconfig:configmap',
   'introspect-tls:secret',
+  'introspect:serviceaccount',
   'introspect-validationwebook:validatingwebhookconfiguration',
   'uselessmachines.introspect.actvirtual.com:customresourcedefinition',
   'introspect-election-role:Role',
