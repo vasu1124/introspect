@@ -9,17 +9,16 @@ on:
     branches:
       - main
 
+# GITHUB_TOKEN stays read-only: release-please uses its own token (see below).
+permissions:
+  contents: read
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
 
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-
     steps:
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release-please
         with:
           token: ${{ secrets.INTROSPECT_RELEASE_PLEASE }}

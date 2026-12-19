@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # --- build stage: compile a static Go binary ---------------------------------
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 ARG gitCommit=dev
 ARG gitTreeState=dirty
 
