@@ -46,6 +46,13 @@ func (h *Handler) setCookie(w http.ResponseWriter, r *http.Request) {
 			Name:    name,
 			Value:   value,
 			Expires: time.Now().Add(time.Duration(seconds) * time.Second),
+			// HttpOnly: JavaScript in the page cannot read the cookie.
+			HttpOnly: true,
+			// Lax: other sites cannot send it along with their own POST requests.
+			SameSite: http.SameSiteLaxMode,
+			// Secure: only send it over HTTPS. The demo also runs on plain HTTP,
+			// where browsers may reject Secure cookies, so follow the connection.
+			Secure: r.TLS != nil,
 		})
 	}
 
