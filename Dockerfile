@@ -3,9 +3,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # --- build stage: compile a static Go binary ---------------------------------
-FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
+# Build on the native platform and let Go cross-compile: emulating arm64 is slow.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 ARG gitCommit=dev
 ARG gitTreeState=dirty
+# Set by Docker to the platform the image is built for.
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /introspect
 # Download dependencies first, so this layer is cached when only code changes.
@@ -17,7 +21,7 @@ COPY pkg pkg
 # .git is not copied into the image, so Go cannot embed the commit itself;
 # pass it in with -ldflags -X instead. The version number comes from
 # pkg/version (bumped by release-please).
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
     -ldflags "-s -w \
       -X github.com/vasu1124/introspect/pkg/version.gitCommit=${gitCommit} \
       -X github.com/vasu1124/introspect/pkg/version.gitTreeState=${gitTreeState} \

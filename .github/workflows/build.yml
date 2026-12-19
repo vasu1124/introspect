@@ -5,7 +5,8 @@
 name: Build
 on:
   workflow_dispatch:
-  # Pull requests only run the test job (the build job pushes images, so it is skipped).
+  # Pull requests only run the test job. Never use pull_request_target here: it
+  # would run the code of a stranger's pull request with access to our secrets.
   pull_request:
     paths:
       - '**.go'
@@ -14,6 +15,7 @@ on:
       - 'tmpl/**'
       - 'css/**'
       - 'Dockerfile'
+      - '.github/workflows/build.yml'
   push:
     branches:
     - 'main'
@@ -29,6 +31,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'Makefile'
+      - 'Dockerfile'
       - '!pkg/operator/useless/bin/**'
       - '!pkg/operator/useless/config/**'
       - '!pkg/operator/useless/hack/**'
@@ -39,10 +42,24 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces the run that is still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Vet, test and vulnerability check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Tests execute the code of the pull request. Unless the repository owner wrote
+    # and pushed it, wait in the "untrusted-pr" environment until the owner approves.
+    # (Forks could edit this file, so the repository settings also require approval.)
+    environment: >-
+      ${{ github.event_name == 'pull_request' &&
+      (github.event.pull_request.user.login != github.repository_owner ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      github.actor != github.repository_owner) && 'untrusted-pr' || '' }}
     permissions:
       contents: read
     steps:
@@ -53,6 +70,8 @@ jobs:
 
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false # later steps must not find the token in .git
 
     - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -66,13 +85,17 @@ jobs:
       run: go vet ./...
 
     - name: Install envtest binaries (for the operator controller tests)
-      run: echo "KUBEBUILDER_ASSETS=$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@latest use -p path)" >> "$GITHUB_ENV"
+      run: echo "KUBEBUILDER_ASSETS=$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.3 use -p path)" >> "$GITHUB_ENV"
 
     - name: go test -race
       run: go test -race ./...
 
     - name: govulncheck
-      run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+    - name: Check that the image builds
+      if: github.event_name == 'pull_request'
+      run: docker build .
 
   build:
     name: Build and Push with Docker buildx
@@ -82,10 +105,7 @@ jobs:
     permissions:
       contents: read
       packages: write # push the image to ghcr.io
-    # env:
-      # multi-platform build is possible, disabled because no demos with arm currently
-      # linux/arm64
-      # DOCKER_TARGET_PLATFORM: linux/amd64,linux/arm/v7
+    timeout-minutes: 45
 
     steps:
     - name: Harden Runner
@@ -93,41 +113,23 @@ jobs:
       with:
         egress-policy: audit
 
-    - name: Check out cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/go/pkg/mod
-          ~/.cache/go-build
-          /tmp/.buildx-cache
-        key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-        restore-keys: |
-          ${{ runner.os }}-go-
-
-    - name: Set up Docker Buildx      
-      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      with:
-        version: latest
-      id: buildx
-
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        fetch-depth: 0
-    - name: Set version
-      id: INTROSPECT_VERSION
-      run: |
-        echo "INTROSPECT_VERSION=$(git describe --tags --always --abbrev=0 --dirty)" >> "$GITHUB_OUTPUT" 
-        echo "INTROSPECT_VERSION=$(git describe --tags --always --abbrev=0 --dirty)" >> $GITHUB_ENV
+        persist-credentials: false
 
-    - name: Docker login to DockerHub
-      if: success()
-      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-      with:
-        username: ${{ secrets.DOCKER_USERNAME }}
-        password: ${{ secrets.DOCKER_TOKEN }}
+    # A git tag such as 1.4.0 gives the image tag 1.4.0, the main branch gives "main".
+    # The name is passed as an environment variable, so the shell never runs it as code.
+    - name: Set image tag
+      id: image
+      env:
+        REF_NAME: ${{ github.ref_name }}
+      run: echo "tag=${REF_NAME//\//-}" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
     - name: Docker login to GitHub Container Registry
-      if: success()
       uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         registry: ghcr.io
@@ -135,26 +137,14 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Docker Buildx (build+push)
-      if: success()
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-      env:
-        INTROSPECT_VERSION: ${{ env.INTROSPECT_VERSION }}
       with:
         context: .
-        platforms: linux/amd64,linux/arm64 #linux/arm/v7
+        platforms: linux/amd64,linux/arm64
         push: true
-        tags: |
-          ghcr.io/${{ github.repository }}:${{ env.INTROSPECT_VERSION }}
+        tags: ghcr.io/${{ github.repository }}:${{ steps.image.outputs.tag }}
         cache-from: type=gha
         cache-to: type=gha,mode=max
         build-args: |
           gitCommit=${{ github.sha }}
           gitTreeState=clean
-        file: ./Dockerfile
-
-#    - name: Inspect image
-#      if: success()
-#      env:
-#        INTROSPECT_VERSION: $(git describe --tags --always --abbrev=0 --dirty)
-#      run: |
-#        docker buildx imagetools inspect ${{ github.repository_owner }}:${{ env.INTROSPECT_VERSION }}
