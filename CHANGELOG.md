@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.5.0](https://github.com/vasu1124/introspect/compare/1.4.0...1.5.0) (2026-12-19)
+
+
+### Features
+
+* add "Sketch" theme with Excalifont support and theme picker ([9da49bb](https://github.com/vasu1124/introspect/commit/9da49bb36ad6361ab2b1b22027df95729cddb3d5))
+
+
+### Bug Fixes
+
+* **cookie:** set HttpOnly, SameSite and Secure attributes ([cd851d4](https://github.com/vasu1124/introspect/commit/cd851d4f4939b554ebe8323d9d8078ad2ae50d8f))
+* **deps:** update ginkgo to 2.39.1 and gomega to 1.47.1 ([025be6a](https://github.com/vasu1124/introspect/commit/025be6a12a809a120ce12b56d5e4eb12e5252a04))
+* **deps:** update Go toolchain to 1.27.5 and Go modules ([8ee1b84](https://github.com/vasu1124/introspect/commit/8ee1b84d5c4365de56f57d2e5b4ea57b42357ac5))
+* **deps:** update kubernetes monorepo to v0.37.4 ([73efd8c](https://github.com/vasu1124/introspect/commit/73efd8c06fbe02319cfa20f52474bdc8caea7504))
+* faster startup, no wasted CPU, and clear errors ([82e8584](https://github.com/vasu1124/introspect/commit/82e8584323e0e1b794bd391529a0f4cb0c9b6633))
+* **guestbook:** connect in the background and fix a data race ([d2f6ad5](https://github.com/vasu1124/introspect/commit/d2f6ad5259b382cfbd6751b289a3cf6cb5d78e1e))
+* **helm:** make the chart installable again ([6cf843f](https://github.com/vasu1124/introspect/commit/6cf843ff6a7203f5e12110b3240c375dc586a44d))
+* **mandelbrot:** stop rendering when the client disconnects ([77a35ff](https://github.com/vasu1124/introspect/commit/77a35ffc49a0a20c28d42f8b5c1ee99f0bf6d0c9))
+* **rbac:** grant introspect only the permissions it uses ([c0ef372](https://github.com/vasu1124/introspect/commit/c0ef372cad38457a1d557444e014a07b91181552))
+* repair HTTPS, permissions and the Helm chart ([9fa9e9f](https://github.com/vasu1124/introspect/commit/9fa9e9fba638c3590dbe69ec0650aaa8d2f81a31))
+* **server:** exit with an error when a port is in use ([9eac933](https://github.com/vasu1124/introspect/commit/9eac933485dc2cc8aa1317cb43455c1179f76b03))
+* **server:** find the TLS key where Kubernetes mounts it ([df29dd6](https://github.com/vasu1124/introspect/commit/df29dd656e3b7121cb9fb4a445dd3c62a3f0a20b))
+* upgrade Go to 1.27.5, update dependencies and harden CI ([fa37500](https://github.com/vasu1124/introspect/commit/fa37500b6591b1dc45dc730fa0c61b8aeb69fef7))
+
 ## [1.4.0](https://github.com/vasu1124/introspect/compare/1.3.2...1.4.0) (2026-12-05)
 
 
