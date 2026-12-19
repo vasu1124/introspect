@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 	"github.com/vasu1124/introspect/pkg/assets"
@@ -108,4 +110,50 @@ func TestSwitchToUnknownBackendKeepsCurrent(t *testing.T) {
 	if b, _ := h.current(); b != fake || fake.closed {
 		t.Error("the current backend must stay active and open")
 	}
+}
+
+// useConfig makes content the config file for this test. It also writes a user
+// name and password: with those, the etcd client logs in while connecting.
+func useConfig(t *testing.T, content string) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	for name, data := range map[string]string{
+		"etc/config/config.json": content,
+		"etc/secret/username":    "root",
+		"etc/secret/password":    "test",
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Nothing listens on port 1, so logging in to etcd takes the full 5 seconds.
+func TestNewDoesNotWaitForTheDatabase(t *testing.T) {
+	useConfig(t, `{"DBtype": "etcd", "Endpoints": ["127.0.0.1:1"], "DialTimeout": 5000000000}`)
+
+	start := time.Now()
+	h := New()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("New took %v, it must not wait for the database", took)
+	}
+	if b, _ := h.current(); b != nil {
+		t.Error("expected no backend yet")
+	}
+}
+
+// Run with -race: the UI may switch the backend while the config is reloaded.
+func TestSwitchWhileReloading(t *testing.T) {
+	useConfig(t, `{"DBtype": "valkey", "ValkeyAddr": "127.0.0.1:1"}`)
+	h := New()
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(h.reloadConfig)
+		wg.Go(func() { _ = h.SwitchBackend("valkey") }) // fails, nothing listens there
+	}
+	wg.Wait()
 }

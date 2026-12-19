@@ -37,28 +37,28 @@ type Entry struct {
 
 // Handler implements handler.Handler for the guestbook endpoint.
 type Handler struct {
-	config   *viper.Viper // etc/config/config.json, mounted from a ConfigMap
-	username string       // from etc/secret/username, mounted from a Secret
-	password string       // from etc/secret/password
+	username string // from etc/secret/username, mounted from a Secret
+	password string // from etc/secret/password
 
-	mu      sync.RWMutex // protects the two fields below
-	backend Backend      // nil while not connected
+	mu sync.RWMutex // protects the fields below
+	// config is etc/config/config.json, mounted from a ConfigMap. It is never
+	// modified, only replaced as a whole, so it can be used without the lock.
+	config  *viper.Viper
+	backend Backend // nil while not connected
 	dbtype  string
 }
 
-// New creates a new guestbook handler and connects to the configured backend.
+// New creates a new guestbook handler. It only reads the configuration:
+// connecting can take seconds, so watchConfig does that in the background.
 func New() *Handler {
 	h := &Handler{
 		username: readSecret("username"),
 		password: readSecret("password"),
 		config:   viper.New(),
 	}
-
-	h.config.SetConfigName("config")
-	h.config.AddConfigPath("/etc/config/")
-	h.config.AddConfigPath("./etc/config")
-	h.reloadConfig()
-
+	if err := h.loadConfig(); err != nil {
+		logger.Log.Error(err, "[guestbook] cannot read config file")
+	}
 	return h
 }
 
@@ -72,13 +72,41 @@ func readSecret(name string) string {
 	return ""
 }
 
+// loadConfig reads the config file into a new viper instance.
+func (h *Handler) loadConfig() error {
+	config := viper.New()
+	config.SetConfigName("config")
+	config.AddConfigPath("/etc/config/")
+	config.AddConfigPath("./etc/config")
+	if err := config.ReadInConfig(); err != nil {
+		return err
+	}
+
+	h.mu.Lock()
+	h.config = config
+	h.mu.Unlock()
+	return nil
+}
+
+// currentConfig returns the config that was loaded last.
+func (h *Handler) currentConfig() *viper.Viper {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.config
+}
+
 // reloadConfig re-reads the config file and connects to the backend it names.
 func (h *Handler) reloadConfig() {
-	if err := h.config.ReadInConfig(); err != nil {
+	if err := h.loadConfig(); err != nil {
 		logger.Log.Error(err, "[guestbook] cannot read config file")
 		return
 	}
-	dbtype := h.config.GetString("DBtype")
+	h.connect()
+}
+
+// connect connects to the backend named in the config.
+func (h *Handler) connect() {
+	dbtype := h.currentConfig().GetString("DBtype")
 	if dbtype == "" {
 		dbtype = "etcd"
 	}
@@ -91,15 +119,16 @@ func (h *Handler) reloadConfig() {
 func (h *Handler) SwitchBackend(dbtype string) error {
 	// Connect first, *without* holding the lock: connecting can take seconds,
 	// and meanwhile other requests should keep using the old backend.
+	config := h.currentConfig()
 	var (
 		backend Backend
 		err     error
 	)
 	switch dbtype {
 	case "etcd":
-		backend, err = newEtcdBackend(h.config, h.username, h.password)
+		backend, err = newEtcdBackend(config, h.username, h.password)
 	case "valkey":
-		backend, err = newValkeyBackend(h.config)
+		backend, err = newValkeyBackend(config)
 	default:
 		return fmt.Errorf("unknown backend %q", dbtype)
 	}
@@ -130,20 +159,23 @@ func (h *Handler) current() (Backend, string) {
 	return h.backend, h.dbtype
 }
 
-// watchConfig reloads the config when the file changes, and retries every
-// minute while not connected. It stops when ctx is cancelled.
+// watchConfig connects to the backend, reloads the config when the file changes,
+// and retries every minute while not connected. It stops when ctx is cancelled.
 func (h *Handler) watchConfig(ctx context.Context) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
-		logger.Log.Error(err, "[guestbook] fsnotify error")
+		logger.Log.Error(err, "[guestbook] fsnotify error, config changes are ignored")
+		h.connect()
 		return
 	}
 	defer watcher.Close()
 
-	if file := h.config.ConfigFileUsed(); file != "" {
+	if file := h.currentConfig().ConfigFileUsed(); file != "" {
+		// Watch first, so a change made while we connect is not missed.
 		if err := watcher.Add(file); err != nil {
 			logger.Log.Error(err, "[guestbook] cannot watch config file", "file", file)
 		}
+		h.connect()
 	}
 
 	ticker := time.NewTicker(60 * time.Second)
