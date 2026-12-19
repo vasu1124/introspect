@@ -36,6 +36,8 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: metadata.namespace
+          - name: DYNCONFIG_CONFIGMAP_NAME
+            value: {{ $fullName }}-dynconfig
           ports:
             - name: introspect
               containerPort: 9090
@@ -84,7 +86,7 @@ spec:
           name: {{ $fullName }}-config
       - name: introspect-dynconfig-volume
         configMap:
-          name: {{ $fullName }}-introspect-dynconfig
+          name: {{ $fullName }}-dynconfig
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

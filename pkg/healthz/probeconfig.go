@@ -46,12 +46,12 @@ type ProbeConfig struct {
 func defaultProbeConfig() *ProbeConfig {
 	cfg := &ProbeConfig{
 		Liveness: ProbeSpec{
-			Path: "/healthz", Port: 9090, Scheme: "HTTPS",
+			Path: "/healthz", Port: 9090, Scheme: "HTTP",
 			InitialDelaySeconds: 15, PeriodSeconds: 20, TimeoutSeconds: 2,
 			SuccessThreshold: 1, FailureThreshold: 3,
 		},
 		Readiness: ProbeSpec{
-			Path: "/healthzr", Port: 9090, Scheme: "HTTPS",
+			Path: "/healthzr", Port: 9090, Scheme: "HTTP",
 			InitialDelaySeconds: 16, PeriodSeconds: 15, TimeoutSeconds: 3,
 			SuccessThreshold: 1, FailureThreshold: 4,
 		},

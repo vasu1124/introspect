@@ -15,5 +15,5 @@ roleRef:
   name: uselessmachine-editor-role
 subjects:
 - kind: ServiceAccount
-  name: default
+  name: introspect
   namespace: default

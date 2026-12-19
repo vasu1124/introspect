@@ -14,8 +14,7 @@ type Config struct {
 	LogLevel    string
 	Development bool
 
-	TLSCertFile  string
-	TLSKeyFile   string
+	TLSDirs      []string // searched in this order for server.crt and server.key
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
 	IdleTimeout  time.Duration
@@ -28,8 +27,8 @@ var Default = &Config{
 	LogLevel:    "info",
 	Development: false,
 
-	TLSCertFile:  "etc/tls/server.crt",
-	TLSKeyFile:   "etc/tls/server.key",
+	// Local run first, then where Kubernetes mounts the Secret in a pod.
+	TLSDirs:      []string{"etc/tls", "/etc/tls"},
 	ReadTimeout:  30 * time.Second,
 	WriteTimeout: 30 * time.Second,
 	IdleTimeout:  60 * time.Second,

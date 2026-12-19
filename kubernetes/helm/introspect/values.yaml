@@ -12,7 +12,9 @@ image:
 
 imagePullSecrets: []
 nameOverride: ""
-fullnameOverride: ""
+# The demo TLS certificate is only valid for introspect.default.svc. With another
+# name or namespace, the validating webhook needs its own certificate.
+fullnameOverride: introspect
 
 serviceAccount:
   # Specifies whether a service account should be created

@@ -117,25 +117,46 @@ metadata:
   name: introspect-lease
   namespace: #@ data.values.namespace
 rules:
+#! leader election
 - apiGroups:
   - coordination.k8s.io
   resources:
   - leases
   verbs:
   - get
-  - list
-  - watch
   - create
   - update
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
   - patch
-  - delete
-# allow introspect to read its own pod manifest (probe timings for /healthz/ui)
+#! allow introspect to read its own pod manifest (probe timings for /healthz/ui)
 - apiGroups:
   - ""
   resources:
   - pods
   verbs:
   - get
+#! the editor on /dynconfig saves to this one ConfigMap
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  resourceNames:
+  - introspect-dynconfig
+  verbs:
+  - get
+  - update
+#! "create" cannot be limited to a name
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - create
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -164,64 +185,14 @@ rules:
   - get
   - list
   - watch
-  - create
-  - update
-  - patch
-  - delete
 - apiGroups:
   - introspect.actvirtual.com
   resources:
   - uselessmachines/status
   verbs:
-  - update
-  - patch
-- apiGroups:
-  - introspect.actvirtual.com
-  resources:
-  - uselesses
-  verbs:
   - get
-  - list
-  - watch
-  - create
   - update
   - patch
-  - delete
-- apiGroups:
-  - introspect.actvirtual.com
-  resources:
-  - uselesses/status
-  verbs:
-  - update
-  - patch
-- apiGroups:
-  - admissionregistration.k8s.io
-  resources:
-  - mutatingwebhookconfigurations
-  - validatingwebhookconfigurations
-  verbs:
-  - get
-  - list
-  - watch
-  - create
-  - update
-  - patch
-  - delete
-- apiGroups:
-  - ""
-  resources:
-  - secrets
-  - services
-  - configmaps
-  - events
-  verbs:
-  - get
-  - list
-  - watch
-  - create
-  - update
-  - patch
-  - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
