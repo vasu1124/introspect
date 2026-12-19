@@ -11,6 +11,10 @@
                 {
                     "type": "generic",
                     "path": "pkg/version/version.go"
+                },
+                {
+                    "type": "generic",
+                    "path": "kubernetes/helm/introspect/Chart.yaml"
                 }
             ]
         }
