@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestFormFloat(t *testing.T) {
@@ -73,9 +74,27 @@ func TestServeGIFStepsAreClamped(t *testing.T) {
 	}
 }
 
+// Rendering this GIF takes about a minute. It must stop soon after the client left.
+func TestRenderStopsWhenClientDisconnects(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/mandelbrot?steps=50&iterations=5000", nil).WithContext(ctx)
+	rr := httptest.NewRecorder()
+
+	start := time.Now()
+	New().ServeHTTP(rr, req)
+
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("still rendered for %v after the client disconnected", took)
+	}
+	if rr.Body.Len() != 0 {
+		t.Error("expected no image for a disconnected client")
+	}
+}
+
 // BenchmarkRender measures one full image: go test -bench=. ./pkg/mandelbrot
 func BenchmarkRender(b *testing.B) {
 	for b.Loop() {
-		render(-1.8, -1.5, 1.2, 1.5, defaultIterations)
+		render(context.Background(), -1.8, -1.5, 1.2, 1.5, defaultIterations)
 	}
 }

@@ -101,7 +101,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !q.Has("steps") {
 		w.Header().Set("Content-Type", "image/png")
-		img := render(xmin, ymin, xmax, ymax, iterations)
+		img := render(r.Context(), xmin, ymin, xmax, ymax, iterations)
+		if img == nil {
+			return // nobody is waiting for the image any more
+		}
 		if err := png.Encode(w, img); err != nil {
 			logger.Log.Error(err, "[mandelbrot] encoding png")
 		}
@@ -119,12 +122,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for i := 0; i <= steps; i++ {
 		// tanh makes the zoom fast at first and slow near the target.
 		t := math.Tanh(4 * float64(i) / float64(steps))
-		frame := render(
+		frame := render(r.Context(),
 			xmin+(xfmin-xmin)*t,
 			ymin+(yfmin-ymin)*t,
 			xmax+(xfmax-xmax)*t,
 			ymax+(yfmax-ymax)*t,
 			iterations)
+		if frame == nil {
+			return
+		}
 		anim.Image = append(anim.Image, frame)
 		anim.Delay = append(anim.Delay, 50) // in 1/100 s
 	}
@@ -157,9 +163,14 @@ func clamp(v, lo, hi int) int {
 }
 
 // render draws the region [xmin,xmax] x [ymin,ymax] of the complex plane.
-func render(xmin, ymin, xmax, ymax float64, iterations int) *image.Paletted {
+// It returns nil if ctx is cancelled, which happens when the client disconnects.
+// Without that check, the server would keep computing an image nobody gets.
+func render(ctx context.Context, xmin, ymin, xmax, ymax float64, iterations int) *image.Paletted {
 	img := image.NewPaletted(image.Rect(0, 0, width, height), palette)
 	for py := range height {
+		if ctx.Err() != nil {
+			return nil
+		}
 		y := float64(py)/height*(ymax-ymin) + ymin
 		for px := range width {
 			x := float64(px)/width*(xmax-xmin) + xmin
