@@ -33,29 +33,7 @@ SPDX-License-Identifier: Apache-2.0
         {
           default = pkgs.mkShell {
             buildInputs = with pkgs; [ 
-              go_1_27   # golang
-              gopls     # go language server
-              gotools   # go imports
-              go-tools  # static checks
-              gnumake   # standard make
-
               etcd
-              cfssl
-              istioctl
-              gettext
-              jq
-              fluxcd
-              kubernetes-helm
-              kustomize
-              krew
-              sops
-              kubelogin-oidc
-              kubectx
-              tilt
-              kubebuilder
-              delve
-              ctlptl
-              cue
             ];
           };
         });

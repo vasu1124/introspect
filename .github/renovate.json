@@ -1,6 +1,8 @@
 {
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
-  "dependencyDashboard": true
+  "dependencyDashboard": true,
+  "minimumReleaseAge": "7 days"
 }
