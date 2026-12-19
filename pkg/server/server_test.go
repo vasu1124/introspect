@@ -1,10 +1,38 @@
 package server
 
 import (
+	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/vasu1124/introspect/pkg/config"
 )
+
+func TestRunFailsWhenPortIsInUse(t *testing.T) {
+	occupied, err := net.Listen("tcp", ":0") // the system picks a free port
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+
+	cfg := &config.Config{Port: occupied.Addr().(*net.TCPAddr).Port}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := New(cfg).Run(ctx); err == nil {
+		t.Error("expected an error because the port is in use")
+	}
+}
+
+func TestRunStopsWithoutErrorWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := New(&config.Config{}).Run(ctx); err != nil { // port 0: any free port
+		t.Errorf("expected a clean shutdown, got %v", err)
+	}
+}
 
 func TestFindTLSFiles(t *testing.T) {
 	empty, mounted := t.TempDir(), t.TempDir()

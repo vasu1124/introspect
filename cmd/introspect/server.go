@@ -36,7 +36,11 @@ var serverCmd = &cobra.Command{
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 
-		server.New(config.Default, server.BuildHandlers()...).Run(ctx)
+		// Exit with an error if we cannot listen, so Kubernetes (or you) notices.
+		if err := server.New(config.Default, server.BuildHandlers()...).Run(ctx); err != nil {
+			logger.Log.Error(err, "[introspect] server failed")
+			os.Exit(1)
+		}
 	},
 }
 
