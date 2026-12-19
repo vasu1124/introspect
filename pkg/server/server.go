@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -54,14 +55,14 @@ func (s *Server) Run(ctx context.Context) {
 	servers := []*http.Server{s.newHTTPServer(s.config.Port, root)}
 	go serve(servers[0], func() error { return servers[0].ListenAndServe() })
 
-	if _, err := os.Stat(s.config.TLSKeyFile); err == nil {
+	if certFile, keyFile, ok := findTLSFiles(s.config.TLSDirs); ok {
 		tlsSrv := s.newHTTPServer(s.config.SecurePort, root)
 		servers = append(servers, tlsSrv)
 		go serve(tlsSrv, func() error {
-			return tlsSrv.ListenAndServeTLS(s.config.TLSCertFile, s.config.TLSKeyFile)
+			return tlsSrv.ListenAndServeTLS(certFile, keyFile)
 		})
 	} else {
-		logger.Log.Info("[server] no TLS key found, HTTPS disabled", "file", s.config.TLSKeyFile)
+		logger.Log.Info("[server] no TLS key found, HTTPS disabled", "searched", s.config.TLSDirs)
 	}
 
 	<-ctx.Done()
@@ -82,6 +83,18 @@ func (s *Server) Run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// findTLSFiles returns the certificate and key from the first directory that
+// contains a server.key. ok is false if there is none.
+func findTLSFiles(dirs []string) (certFile, keyFile string, ok bool) {
+	for _, dir := range dirs {
+		keyFile = filepath.Join(dir, "server.key")
+		if _, err := os.Stat(keyFile); err == nil {
+			return filepath.Join(dir, "server.crt"), keyFile, true
+		}
+	}
+	return "", "", false
 }
 
 func (s *Server) newHTTPServer(port int, h http.Handler) *http.Server {

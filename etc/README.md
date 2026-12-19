@@ -8,7 +8,7 @@ layout a pod sees, where they are mounted from Kubernetes objects:
 | `etc/config/`           | `/etc/config/`                    | ConfigMap         |
 | `etc/config/dynconfig/` | `/etc/config/dynconfig/`          | ConfigMap `introspect-dynconfig` |
 | `etc/secret/`           | `/etc/secret/`                    | Secret            |
-| `etc/tls/`              | `etc/tls/` (HTTPS + webhook)      | Secret `introspect-tls` |
+| `etc/tls/`              | `/etc/tls/` (HTTPS + webhook)     | Secret `introspect-tls` |
 
 ## ⚠️ These are demo credentials, not secrets
 
