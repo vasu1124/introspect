@@ -72,14 +72,32 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false # later steps must not find the token in .git
+        fetch-depth: 2 # also the parent commit, to see what a pull request changes
 
     - name: Set up Go
+      id: go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         # Latest 1.27.x patch release (go.mod only states the minimum version),
         # so govulncheck does not flag standard-library bugs that are already fixed.
         go-version: "1.27.x"
         check-latest: true
+        cache: false # done below
+
+    # Every run reads the cache of the main branch, but only main writes it.
+    # Otherwise each pull request stores its own 700 MB copy, and GitHub then
+    # deletes the one from main to stay below the storage limit.
+    - name: Restore Go cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+          go-${{ runner.os }}-
 
     - name: go vet
       run: go vet ./...
@@ -93,9 +111,25 @@ jobs:
     - name: govulncheck
       run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+    - name: Save Go cache
+      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    # The steps above already compile the Go code, so this is only needed when the
+    # Dockerfile changes. HEAD is the pull request merged into its target, HEAD^1.
     - name: Check that the image builds
       if: github.event_name == 'pull_request'
-      run: docker build .
+      run: |
+        if git diff --quiet HEAD^1 HEAD -- Dockerfile .dockerignore; then
+          echo "Dockerfile not changed, nothing to check"
+        else
+          docker build .
+        fi
 
   build:
     name: Build and Push with Docker buildx
