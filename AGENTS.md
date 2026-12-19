@@ -88,7 +88,8 @@ concept it demonstrates) → types → `New()` → `Name()` → `RegisterRoutes(
 - `Server.Run(ctx)` passes that ctx to every `RegisterRoutes`. **Background work
   (watchers, leader election, controller manager) is started in `RegisterRoutes`
   with this ctx**, so it stops automatically on shutdown.
-- `New()` must not start goroutines. It may connect to Kubernetes; if no cluster
+- `Server.Run` returns an error if it cannot listen; the process then exits with code 1.
+- `New()` must not start goroutines or wait for a database (that delays startup). It may connect to Kubernetes; if no cluster
   is reachable (`kube.Clientset()` returns an error) the feature disables itself
   instead of crashing.
 - Request handlers use `r.Context()`.

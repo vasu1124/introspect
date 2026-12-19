@@ -33,8 +33,13 @@ func New(cfg *config.Config, handlers ...handler.Handler) *Server {
 }
 
 // Run serves HTTP (and HTTPS, if a TLS key exists) until ctx is cancelled,
-// for example by Ctrl-C. Then it shuts down gracefully.
-func (s *Server) Run(ctx context.Context) {
+// for example by Ctrl-C. Then it shuts down gracefully. It returns an error if
+// it cannot listen, for example because the port is already in use.
+func (s *Server) Run(ctx context.Context) error {
+	// cancel stops the background work of the handlers if a listener fails.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	mux := http.NewServeMux()
 
 	// Static routes. "/{$}" matches only "/" itself, so unknown paths get a 404.
@@ -53,23 +58,31 @@ func (s *Server) Run(ctx context.Context) {
 	root := Chain(mux, RecoverMiddleware, LoggingMiddleware, MetricsMiddleware)
 
 	servers := []*http.Server{s.newHTTPServer(s.config.Port, root)}
-	go serve(servers[0], func() error { return servers[0].ListenAndServe() })
+	listenErrs := make(chan error, 2) // room for both listeners, so neither blocks
+	go func() { listenErrs <- serve(servers[0], servers[0].ListenAndServe) }()
 
 	if certFile, keyFile, ok := findTLSFiles(s.config.TLSDirs); ok {
 		tlsSrv := s.newHTTPServer(s.config.SecurePort, root)
 		servers = append(servers, tlsSrv)
-		go serve(tlsSrv, func() error {
-			return tlsSrv.ListenAndServeTLS(certFile, keyFile)
-		})
+		go func() {
+			listenErrs <- serve(tlsSrv, func() error {
+				return tlsSrv.ListenAndServeTLS(certFile, keyFile)
+			})
+		}()
 	} else {
 		logger.Log.Info("[server] no TLS key found, HTTPS disabled", "searched", s.config.TLSDirs)
 	}
 
-	<-ctx.Done()
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-listenErrs:
+		cancel()
+	}
 	logger.Log.Info("[server] shutting down")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancelShutdown()
 	for _, srv := range servers {
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			logger.Log.Error(err, "[server] graceful shutdown failed", "addr", srv.Addr)
@@ -83,6 +96,7 @@ func (s *Server) Run(ctx context.Context) {
 			}
 		}
 	}
+	return err
 }
 
 // findTLSFiles returns the certificate and key from the first directory that
@@ -108,12 +122,14 @@ func (s *Server) newHTTPServer(port int, h http.Handler) *http.Server {
 	}
 }
 
-// serve runs listen (ListenAndServe or ListenAndServeTLS) and logs real errors.
-func serve(srv *http.Server, listen func() error) {
+// serve runs listen (ListenAndServe or ListenAndServeTLS) until the server is
+// shut down. It returns nil after a normal shutdown.
+func serve(srv *http.Server, listen func() error) error {
 	logger.Log.Info("[server] listening", "addr", srv.Addr)
 	if err := listen(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Log.Error(err, "[server] listener stopped", "addr", srv.Addr)
+		return fmt.Errorf("listening on %s: %w", srv.Addr, err)
 	}
+	return nil
 }
 
 func serveMenu(w http.ResponseWriter, r *http.Request) {
