@@ -33,7 +33,13 @@ SPDX-License-Identifier: Apache-2.0
         {
           default = pkgs.mkShell {
             buildInputs = with pkgs; [ 
+              go
+              kubectl
+              kustomize
+              kind
               etcd
+              tilt
+              k9s
             ];
           };
         });
