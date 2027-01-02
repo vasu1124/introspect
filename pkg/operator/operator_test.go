@@ -10,12 +10,10 @@ import (
 	"time"
 
 	"github.com/vasu1124/introspect/pkg/assets"
-	"github.com/vasu1124/introspect/pkg/operator/useless/api/v1alpha1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func TestMain(m *testing.M) {
@@ -44,16 +42,11 @@ func establishedCRD() *apiextensionsv1.CustomResourceDefinition {
 	}
 }
 
-// start runs a handler against a fake cluster that contains the given objects.
-func start(t *testing.T, objects ...client.Object) (*Handler, *http.ServeMux) {
+// start runs a handler against a fake cluster that contains the given CRDs.
+func start(t *testing.T, crds ...*apiextensionsv1.CustomResourceDefinition) (*Handler, *http.ServeMux) {
 	t.Helper()
 	t.Setenv("NAMESPACE", "test")
-	byName := func(o client.Object) []string { return []string{o.GetName()} }
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
-		WithStatusSubresource(&v1alpha1.UselessMachine{}).
-		WithIndex(&apiextensionsv1.CustomResourceDefinition{}, "metadata.name", byName).
-		Build()
-	h := newHandler(c, func() (manager, error) {
+	h := newHandler(newFakeClient(crds...), func() (manager, error) {
 		return &fakeManager{elected: make(chan struct{})}, nil
 	})
 	mux := http.NewServeMux()
