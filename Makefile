@@ -76,7 +76,8 @@ ${GOPATH}/bin/cfssl:
 
 
 # SOURCES := $(shell find . -type f -name '*.go')
-SOURCES := $(shell go list -f '{{$$I:=.Dir}}{{range .GoFiles }}{{$$I}}/{{.}} {{end}}' ./... )
+# All Go files, and the files they embed (go:embed)
+SOURCES := $(shell go list -f '{{$$I:=.Dir}}{{range .GoFiles }}{{$$I}}/{{.}} {{end}}{{range .EmbedFiles }}{{$$I}}/{{.}} {{end}}' ./... )
 
 ${BINARY}-linux: ${SOURCES} .env
 	CGO_ENABLED=0 GOOS=linux go build ${LDFLAGS} -o ${BINARY}-linux ./cmd

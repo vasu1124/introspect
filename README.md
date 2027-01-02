@@ -13,7 +13,7 @@
 ## ✨ Features
 - **Kubernetes Runtime Environment**: Inspect environment variables, configuration, and runtime information
 - **Database Integrations**: Work with etcd and Valkey (Redis-compatible)
-- **Kubernetes Operators**: Custom Resource Definitions (CRDs) and controller patterns
+- **Kubernetes Operators**: Custom Resource Definitions (CRDs) and controller patterns. On `/operator` you install the CRD, switch the operator on, and create custom resources yourself
 - **Leadership Election**: Distributed coordination using Kubernetes leases
 - **Admission Webhooks**: Validation webhook implementation
 - **Observability**: Prometheus metrics, health checks, and logging

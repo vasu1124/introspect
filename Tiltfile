@@ -237,12 +237,13 @@ k8s_resource(workload='introspect', objects=[
   'introspect-tls:secret',
   'introspect:serviceaccount',
   'introspect-validationwebook:validatingwebhookconfiguration',
-  'uselessmachines.introspect.actvirtual.com:customresourcedefinition',
   'introspect-election-role:Role',
   'introspect-election-rolebinding:RoleBinding',
   'uselessmachine-editor-role:clusterrole',
   'uselessmachine-viewer-role:clusterrole',
   'introspect-rolebinding:clusterrolebinding',
+  'introspect-crd-role:clusterrole',
+  'introspect-crd-rolebinding:clusterrolebinding',
   'introspect-secret:secret',],
   labels=['introspect']
 )

@@ -1,0 +1,15 @@
+# What introspect may do in the cluster.
+# The RBAC in pkg/operator/useless/config/rbac is for running the operator on its own.
+resources:
+- uselessmachine_editor_role.yaml
+- uselessmachine_viewer_role.yaml
+- role_binding.yaml
+- introspect_crd_role.yaml
+- introspect_crd_role_binding.yaml
+- leader_election_role.yaml
+- leader_election_role_binding.yaml
+
+# labels added to all Resources
+labels:
+  - pairs:
+      app: introspect

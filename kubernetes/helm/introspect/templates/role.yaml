@@ -5,13 +5,30 @@ kind: ClusterRole
 metadata:
   name: {{ include "introspect.fullname" . }}-role
 rules:
+# install and remove the UselessMachine CRD (buttons on /operator), but no other CRD
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  resourceNames:
+  - uselessmachines.introspect.actvirtual.com
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - watch
 - apiGroups:
   - introspect.actvirtual.com
   resources:
   - uselessmachines
   verbs:
+  - create
+  - delete
   - get
   - list
+  - patch
   - watch
 - apiGroups:
   - introspect.actvirtual.com

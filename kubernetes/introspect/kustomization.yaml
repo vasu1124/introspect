@@ -3,8 +3,8 @@ kind: Kustomization
 
 # list of Resource Config to be Applied
 resources:
-- ../../pkg/operator/useless/config/crd/
-- ../../pkg/operator/useless/config/rbac/
+# The UselessMachine CRD is not installed here: create it in the UI, at /operator.
+- rbac
 - config.yaml
 - introspect-dynconfig.yaml
 - serviceaccount.yaml

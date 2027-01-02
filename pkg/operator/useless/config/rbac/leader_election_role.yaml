@@ -1,25 +1,36 @@
-# what introspect may do in its own namespace.
+# permissions to do leader election.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   labels:
-    app.kubernetes.io/name: role
-    app.kubernetes.io/instance: introspect-election-role
-    app.kubernetes.io/component: rbac
-    app.kubernetes.io/created-by: useless
-    app.kubernetes.io/part-of: useless
+    app.kubernetes.io/name: useless
     app.kubernetes.io/managed-by: kustomize
-  name: introspect-election-role
+  name: leader-election-role
 rules:
-# leader election
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - coordination.k8s.io
   resources:
   - leases
   verbs:
   - get
+  - list
+  - watch
   - create
   - update
+  - patch
+  - delete
 - apiGroups:
   - ""
   resources:
@@ -27,27 +38,3 @@ rules:
   verbs:
   - create
   - patch
-# allow introspect to read its own pod manifest (probe timings for /healthz/ui)
-- apiGroups:
-  - ""
-  resources:
-  - pods
-  verbs:
-  - get
-# the editor on /dynconfig saves to this one ConfigMap
-- apiGroups:
-  - ""
-  resources:
-  - configmaps
-  resourceNames:
-  - introspect-dynconfig
-  verbs:
-  - get
-  - update
-# "create" cannot be limited to a name
-- apiGroups:
-  - ""
-  resources:
-  - configmaps
-  verbs:
-  - create

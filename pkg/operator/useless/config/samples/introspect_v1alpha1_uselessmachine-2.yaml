@@ -1,13 +1,7 @@
 apiVersion: introspect.actvirtual.com/v1alpha1
 kind: UselessMachine
 metadata:
-  labels:
-    app.kubernetes.io/name: uselessmachine
-    app.kubernetes.io/instance: uselessmachine-2
-    app.kubernetes.io/part-of: useless
-    app.kuberentes.io/managed-by: kustomize
-    app.kubernetes.io/created-by: useless
   name: uselessmachine-2
 spec:
+  # On or Off. Keep the quotes: for YAML, a bare On means "true".
   desiredState: "Off"
-

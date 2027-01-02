@@ -51,7 +51,7 @@ introspect/
 │   ├── guestbook/            # Guestbook: guestbook.go + etcd.go + valkey.go backends
 │   ├── mandelbrot/           # Fractal renderer (HPA CPU load)
 │   ├── healthz/              # Liveness/readiness probes + live UI (probeconfig.go)
-│   ├── operator/             # UselessMachine operator + WebSocket
+│   ├── operator/             # UselessMachine operator: CRD/CR editors, on/off switch, live view
 │   ├── network/              # Network info (read once at startup)
 │   └── osinfo/               # OS info (build tags: linux/darwin)
 ├── tmpl/                     # HTML templates (layout.html + one file per page)
@@ -159,7 +159,7 @@ make kind-up && tilt up                        # full dev loop in Kind
 make test                                      # fmt + vet + race tests
 make vulncheck                                 # govulncheck
 make build                                     # docker build
-make manifests / make generate                 # operator CRD/RBAC/deepcopy
+make manifests / make generate                 # operator CRD/RBAC/deepcopy (controller-gen)
 ```
 
 ---
@@ -186,6 +186,7 @@ make manifests / make generate                 # operator CRD/RBAC/deepcopy
 | Area | Issue |
 |------|-------|
 | Config | Guestbook and dynconfig use their own Viper instances (they watch separate files) |
+| Operator | "Activate operator" on `/operator` is kept in memory, per replica: it is off after a restart, and other replicas do not know about it |
 | Frontend | `css/tailwindcss.js` is the Tailwind Play CDN runtime (~400 KB, compiles CSS in the browser). Prebuilding would need a Tailwind CLI build step |
 | Security | Demo credentials and TLS key are committed on purpose (see `etc/README.md`) |
 | Observability | No distributed tracing |
@@ -216,5 +217,6 @@ make manifests / make generate                 # operator CRD/RBAC/deepcopy
 **DON'T:**
 - ❌ Create shared mutable state without a mutex/atomic
 - ❌ Use `context.Background()` inside request handlers
+- ❌ Install the UselessMachine CRD from manifests or code: users create it on `/operator` (the template is embedded from `pkg/operator/useless/config/`)
 - ❌ Call `GetConfigOrDie()` or otherwise exit when no cluster is available
 - ❌ Add dependencies without `go mod tidy` + `go mod verify`

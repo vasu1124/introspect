@@ -6,15 +6,15 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
-
-//go:generate controller-gen object paths=$GOFILE
 
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
 // UselessMachineSpec defines the desired state of a UselessMachine
 type UselessMachineSpec struct {
-	// Desired state of cluster, can only be On or Off
+	// Desired state of the machine, can only be On or Off
+	// +required
 	DesiredState UselessMachineState `json:"desiredState"`
 }
 
@@ -26,27 +26,37 @@ type UselessMachineStatus struct {
 	Message *string `json:"message,omitempty"`
 }
 
-// UselessMachine is the Schema for the useless API
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:resource:shortName=useless
 // +kubebuilder:printcolumn:name="Desired",type="string",JSONPath=".spec.desiredState",description="Desired state"
 // +kubebuilder:printcolumn:name="Actual",type="string",JSONPath=".status.actualState",description="Actual state"
 // +kubebuilder:printcolumn:name="Message",type="string",JSONPath=".status.message",description="Controller message"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
-type UselessMachine struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   UselessMachineSpec   `json:"spec,omitempty"`
-	Status UselessMachineStatus `json:"status,omitempty"`
+// UselessMachine is the Schema for the uselessmachines API
+type UselessMachine struct {
+	metav1.TypeMeta `json:",inline"`
+
+	// metadata is a standard object metadata
+	// +optional
+	metav1.ObjectMeta `json:"metadata,omitzero"`
+
+	// spec defines the desired state of UselessMachine
+	// +required
+	Spec UselessMachineSpec `json:"spec"`
+
+	// status defines the observed state of UselessMachine
+	// +optional
+	Status UselessMachineStatus `json:"status,omitzero"`
 }
 
-// UselessMachineList contains a list of UselessMachine
 // +kubebuilder:object:root=true
+
+// UselessMachineList contains a list of UselessMachine
 type UselessMachineList struct {
 	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
+	metav1.ListMeta `json:"metadata,omitzero"`
 	Items           []UselessMachine `json:"items"`
 }
 
@@ -61,5 +71,8 @@ const (
 )
 
 func init() {
-	SchemeBuilder.Register(&UselessMachine{}, &UselessMachineList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(SchemeGroupVersion, &UselessMachine{}, &UselessMachineList{})
+		return nil
+	})
 }

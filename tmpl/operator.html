@@ -6,200 +6,231 @@
 
 <!-- Switch CSS -->
 <link rel="stylesheet" href="css/switch.css">
+<link rel="stylesheet" href="css/hand.css">
+
+<style>
+  /* Hide the page until Vue has filled it in. */
+  [v-cloak] {
+    display: none;
+  }
+</style>
 {{end}}
 
 {{define "content"}}
-<div id="app">
+<div id="app" v-cloak>
   <!-- Page Header -->
-  <div class="mb-8">
-    <h1 class="text-4xl font-bold bg-gradient-to-r from-red-400 to-pink-400 bg-clip-text text-transparent">
-      Useless Machine Operator
-    </h1>
-    <p class="text-gray-400 mt-2">Kubernetes operator demonstration with interactive switches</p>
-  </div>
-
-  <!-- Machines Grid -->
-  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-    <div v-for="item in itemList" :key="item.metadata.uid"
-      class="glass rounded-2xl p-6 hover:bg-white/5 transition-all duration-300">
-      <!-- Machine Header -->
-      <div class="mb-6">
-        <h3 class="text-xl font-bold text-white mb-2" v-text="item.metadata.name"></h3>
-        <div class="flex items-center space-x-2 text-sm text-gray-400">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z">
-            </path>
-          </svg>
-          <span v-text="item.metadata.namespace"></span>
-        </div>
-      </div>
-
-      <!-- Switch Container -->
-      <div class="flex justify-center py-8 bg-gray-900/30 rounded-xl mb-6">
-        <useless-machine prefix="rs" :id="item.metadata.uid" :name="item.metadata.name"
-          :desired="item.spec.desiredState" :namespace="item.metadata.namespace" @update="update"
-          :actual.sync="item.status.actualState" />
-      </div>
-
-      <!-- Status Alerts -->
-      <div v-if="!item.status.actualState || item.spec.desiredState == item.status.actualState"
-        class="flex items-center p-4 rounded-lg bg-green-500/10 border border-green-500/30">
-        <svg class="w-5 h-5 text-green-400 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-        </svg>
-        <span class="text-sm text-green-300 font-medium">Everything is under control</span>
-      </div>
-
-      <div v-if="item.status.actualState && item.spec.desiredState != item.status.actualState"
-        class="flex items-center p-4 rounded-lg bg-red-500/10 border border-red-500/30">
-        <svg class="w-5 h-5 text-red-400 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-        </svg>
-        <span class="text-sm text-red-300 font-medium">Houston, we have a problem</span>
-      </div>
-
-      <!-- State Info -->
-      <div class="mt-4 grid grid-cols-2 gap-4 text-sm">
-        <div class="p-3 bg-gray-800/50 rounded-lg">
-          <div class="text-gray-400 text-xs mb-1">Desired State</div>
-          <div class="text-white font-medium" v-text="item.spec.desiredState || 'N/A'"></div>
-        </div>
-        <div class="p-3 bg-gray-800/50 rounded-lg">
-          <div class="text-gray-400 text-xs mb-1">Actual State</div>
-          <div class="text-white font-medium" v-text="item.status.actualState || 'N/A'"></div>
-        </div>
-      </div>
+  <div class="mb-6">
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="text-4xl font-bold bg-gradient-to-r from-red-400 to-pink-400 bg-clip-text text-transparent">
+        Useless Machine Operator
+      </h1>
+      <span class="px-3 py-1 rounded-full text-xs font-medium border"
+        :class="live ? badgeColors.green : badgeColors.amber" v-text="live ? 'Live' : 'Connecting…'"></span>
     </div>
+    <p class="text-gray-400 mt-2">
+      A useless machine has one switch, and its only job is to flip that switch back.
+      Build one in three steps, and learn how Kubernetes operators work.
+    </p>
   </div>
 
-  <!-- Empty State -->
-  <div v-if="itemList.length === 0" class="glass rounded-2xl p-12 text-center">
-    <svg class="w-16 h-16 mx-auto mb-4 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-        d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4">
-      </path>
-    </svg>
-    <h3 class="text-xl font-semibold text-gray-400 mb-2">No Useless Machines Found</h3>
-    <p class="text-gray-500">Create a UselessMachine custom resource to see it here</p>
+  <!-- What to do next -->
+  <div class="flex items-center p-4 mb-6 rounded-xl bg-blue-500/10 border border-blue-500/30" role="status">
+    <span class="mr-3 text-xl" aria-hidden="true">👉</span>
+    <span class="text-sm text-blue-300 font-medium" v-text="hint"></span>
   </div>
-  <!-- Info Box -->
-  <div class="glass rounded-2xl p-6 border-l-4 border-red-500 mt-8">
-    <div class="flex items-start">
-      <svg class="w-6 h-6 text-red-400 mr-3 flex-shrink-0 mt-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-      </svg>
-      <div>
-        <h3 class="text-lg font-semibold text-white mb-2">About Operator Demo</h3>
-        <p class="text-gray-400 text-sm leading-relaxed">
-          This page demonstrates a Kubernetes Operator in action. The "Useless Machine" operator watches for Custom
-          Resources and ensures the actual state matches the desired state. Toggle the switches to see the operator
-          automatically revert your changes, showcasing the reconciliation loop pattern!
+
+  <!-- One tab per step. A tab opens when the step before it is done -->
+  <div role="tablist" aria-label="Steps" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+    <button v-for="t in tabs" :key="t.id" type="button" role="tab" :id="'tab-' + t.id" :aria-controls="'panel-' + t.id"
+      :aria-selected="tab === t.id ? 'true' : 'false'" :disabled="!t.enabled"
+      :title="t.enabled ? '' : 'Finish the step before this one first'" @click="tab = t.id"
+      class="disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between gap-2 px-4 py-3 rounded-xl border text-sm font-semibold transition"
+      :class="tab === t.id ? 'bg-primary-500/20 text-white border-primary-500/50' : 'bg-gray-800/50 text-gray-400 border-gray-700/50 hover:bg-white/10'">
+      <span v-text="t.title"></span>
+      <span class="px-3 py-1 rounded-full text-xs font-medium border whitespace-nowrap" :class="t.badge.color" v-text="t.badge.text"></span>
+    </button>
+  </div>
+
+  <div>
+    <!-- Step 1: CRD -->
+    <section v-show="tab === 'crd'" id="panel-crd" role="tabpanel" aria-labelledby="tab-crd" class="glass rounded-2xl p-6">
+      <h2 class="text-xl font-bold text-white mb-2">Teach Kubernetes a new word</h2>
+      <p class="text-sm text-gray-400 mb-4">
+        Kubernetes knows Pods and Services, but no UselessMachines. A
+        <strong class="text-gray-200">CustomResourceDefinition (CRD)</strong> adds the new kind, and describes which
+        fields it has.
+      </p>
+
+      <yaml-editor v-model="crdYaml" label="YAML of the CustomResourceDefinition" height="26rem"></yaml-editor>
+
+      <div class="flex flex-wrap items-center gap-3 mt-4">
+        <button type="button" @click="applyCrd" :disabled="!connected || busy === 'crd' || crd === 'creating' || crd === 'deleting'"
+          class="px-4 py-2 rounded-lg text-sm font-semibold bg-green-500/20 hover:bg-green-500/30 text-green-300 border border-green-500/30 transition disabled:opacity-40 disabled:cursor-not-allowed"
+          v-text="crd === 'ready' ? 'Update CRD' : 'Create CRD'"></button>
+        <button type="button" @click="deleteCrd" :disabled="!connected || busy === 'crd' || crd === 'missing' || crd === 'deleting'"
+          class="px-4 py-2 rounded-lg text-sm font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 transition disabled:opacity-40 disabled:cursor-not-allowed"
+          v-text="confirmDeleteCrd ? 'Yes, delete it and all machines' : 'Delete CRD'"></button>
+        <button type="button" v-if="confirmDeleteCrd" @click="confirmDeleteCrd = false"
+          class="text-sm text-gray-400 hover:text-white">Cancel</button>
+        <button type="button" v-else @click="resetCrd" class="text-sm text-gray-400 hover:text-white">Reset YAML</button>
+      </div>
+      <p v-if="confirmDeleteCrd" class="mt-3 text-sm text-amber-300">
+        Without its definition, no UselessMachine can exist: Kubernetes deletes them all.
+      </p>
+      <p v-if="errors.crd || (state && state.crdError)" role="alert"
+        class="mt-3 p-3 rounded-lg text-sm break-words bg-red-500/10 text-red-300 border border-red-500/30"
+        v-text="errors.crd || state.crdError"></p>
+      <p class="mt-3 text-xs text-gray-500">Same as <code>kubectl apply --server-side -f crd.yaml</code></p>
+    </section>
+
+    <!-- Step 2: operator -->
+    <section v-show="tab === 'operator'" id="panel-operator" role="tabpanel" aria-labelledby="tab-operator" class="glass rounded-2xl p-6">
+      <h2 class="text-xl font-bold text-white mb-2">Start the operator</h2>
+      <p class="text-sm text-gray-400 mb-4">
+        An <strong class="text-gray-200">operator</strong> is a program that watches objects of one kind. Whenever the
+        actual state is not the desired state, it does something about it. Without it, a UselessMachine is just a
+        record in a database.
+      </p>
+      <button type="button" @click="toggleOperator"
+        :disabled="!connected || busy === 'operator' || operator === 'stopping' || (operator === 'off' && crd !== 'ready')"
+        class="px-4 py-2 rounded-lg text-sm font-semibold border transition disabled:opacity-40 disabled:cursor-not-allowed"
+        :class="operator === 'off' ? 'bg-green-500/20 hover:bg-green-500/30 text-green-300 border-green-500/30' : 'bg-red-500/20 hover:bg-red-500/30 text-red-300 border-red-500/30'"
+        v-text="operator === 'off' ? 'Activate operator' : 'Deactivate operator'"></button>
+      <span v-if="operator === 'starting'" class="ml-3 text-sm text-gray-400">Waiting to become the leader…</span>
+      <p v-if="errors.operator || (state && state.operatorError)" role="alert"
+        class="mt-3 p-3 rounded-lg text-sm break-words bg-red-500/10 text-red-300 border border-red-500/30"
+        v-text="errors.operator || state.operatorError"></p>
+    </section>
+
+    <!-- Step 3: custom resources -->
+    <section v-show="tab === 'machine'" id="panel-machine" role="tabpanel" aria-labelledby="tab-machine" class="glass rounded-2xl p-6">
+      <h2 class="text-xl font-bold text-white mb-2">Create a UselessMachine</h2>
+      <p class="text-sm text-gray-400 mb-4">
+        Now you can create objects of the new kind, called <strong class="text-gray-200">custom resources (CRs)</strong>.
+        Change <code>name</code> to get another machine, or <code>desiredState</code> to change your mind.
+      </p>
+
+      <yaml-editor v-model="machineYaml" label="YAML of the UselessMachine" height="11rem"></yaml-editor>
+
+      <div class="flex flex-wrap items-center gap-3 mt-4">
+        <button type="button" @click="applyMachine" :disabled="!connected || busy === 'machine' || crd !== 'ready'"
+          class="px-4 py-2 rounded-lg text-sm font-semibold bg-green-500/20 hover:bg-green-500/30 text-green-300 border border-green-500/30 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          Create or update machine</button>
+        <button type="button" @click="resetMachine" class="text-sm text-gray-400 hover:text-white">Reset YAML</button>
+      </div>
+      <p v-if="errors.machine" role="alert"
+        class="mt-3 p-3 rounded-lg text-sm break-words bg-red-500/10 text-red-300 border border-red-500/30"
+        v-text="errors.machine"></p>
+
+      <ul v-if="machines.length" class="mt-4 space-y-2">
+        <li v-for="item in machines" :key="item.metadata.uid"
+          class="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-gray-800/50 border border-gray-700/50 text-sm">
+          <span class="font-mono text-gray-300 truncate" v-text="item.metadata.namespace + '/' + item.metadata.name"></span>
+          <button type="button" @click="deleteMachine(item)" :disabled="busy === 'machine'"
+            :aria-label="'Delete ' + item.metadata.name"
+            class="px-3 py-1 rounded-lg text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 transition disabled:opacity-40">Delete</button>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Step 4: switches -->
+    <section v-show="tab === 'switch'" id="panel-switch" role="tabpanel" aria-labelledby="tab-switch" class="glass rounded-2xl p-6">
+      <h2 class="text-xl font-bold text-white mb-2">Flip the switch</h2>
+      <p class="text-sm text-gray-400 mb-4">
+        The switch changes the <strong class="text-gray-200">actual</strong> state. An active operator notices that it is not
+        the <strong class="text-gray-200">desired</strong> state, and its hand flips the switch back after about 4 seconds.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div v-for="item in machines" :key="item.metadata.uid" class="rounded-2xl p-6 bg-gray-800/50 border border-gray-700/50">
+          <div class="mb-4">
+            <h3 class="text-xl font-bold text-white" v-text="item.metadata.name"></h3>
+            <div class="text-sm text-gray-400">Namespace: <span v-text="item.metadata.namespace"></span></div>
+          </div>
+
+          <div class="useless-machine flex justify-center overflow-hidden bg-gray-900/30 rounded-xl mb-4">
+            <useless-machine prefix="rs" :id="item.metadata.uid" :name="item.metadata.name"
+              :desired="item.spec.desiredState" :namespace="item.metadata.namespace" :actual="item.status.actualState"
+              :operator-active="operator === 'on'"
+              @update="flip"></useless-machine>
+          </div>
+
+          <!-- Status -->
+          <div v-if="inSync(item)" class="p-4 rounded-lg bg-green-500/10 border border-green-500/30 text-sm text-green-300 font-medium">
+            ✓ Everything is under control
+          </div>
+          <div v-else-if="operator === 'on'" class="p-4 rounded-lg bg-amber-500/10 border border-amber-500/30 text-sm text-amber-300 font-medium">
+            Houston, we have a problem. The operator is working on it…
+          </div>
+          <div v-else class="p-4 rounded-lg bg-red-500/10 border border-red-500/30 text-sm text-red-300 font-medium">
+            Houston, we have a problem. And no operator is active to fix it!
+          </div>
+
+          <div class="mt-4 grid grid-cols-2 gap-4 text-sm">
+            <div class="p-3 bg-gray-800/50 rounded-lg">
+              <div class="text-gray-400 text-xs mb-1">Desired State (spec)</div>
+              <div class="text-white font-medium" v-text="item.spec.desiredState"></div>
+            </div>
+            <div class="p-3 bg-gray-800/50 rounded-lg">
+              <div class="text-gray-400 text-xs mb-1">Actual State (status)</div>
+              <div class="text-white font-medium" v-text="item.status.actualState || 'not set yet'"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live kubectl table -->
+      <div class="mt-8">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <h3 class="text-xl font-bold text-white">What Kubernetes sees</h3>
+          <div class="flex gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-green-500/20 text-green-300">new</span>
+            <span class="px-2 py-1 rounded bg-amber-500/30 text-amber-300">changed</span>
+            <span class="px-2 py-1 rounded bg-red-500/20 text-red-300">deleted</span>
+          </div>
+        </div>
+        <p class="text-sm text-gray-400 mb-4">
+          Live from the cluster. Changes made elsewhere appear here, too: try
+          <code>kubectl edit useless uselessmachine-1</code>
         </p>
+
+        <div class="rounded-xl bg-gray-900/60 border border-gray-700/60 p-4 overflow-x-auto font-mono text-sm">
+          <div class="mb-3 text-gray-400"><span class="text-green-400">$</span> kubectl get useless --all-namespaces --watch</div>
+          <table class="w-full text-left whitespace-nowrap">
+            <thead>
+              <tr class="text-blue-300">
+                <th scope="col" class="px-2 py-1">NAMESPACE</th>
+                <th scope="col" class="px-2 py-1">NAME</th>
+                <th scope="col" class="px-2 py-1">DESIRED</th>
+                <th scope="col" class="px-2 py-1">ACTUAL</th>
+                <th scope="col" class="px-2 py-1">MESSAGE</th>
+                <th scope="col" class="px-2 py-1">AGE</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.uid" class="transition-colors duration-700" :class="rowClass(row)">
+                <td v-for="(value, column) in row.cells" :key="column"
+                  class="px-2 py-1 transition-colors duration-700" :class="cellClass(row, column)">
+                  <span v-if="isChanged(row, column) && row.changed[column].from && column !== 'message'"
+                    v-text="row.changed[column].from + ' → '"></span><span v-text="value"></span>
+                </td>
+                <td class="px-2 py-1" v-text="age(row)"></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </section>
   </div>
 </div>
 {{end}}
 
 {{define "scripts"}}
 <script>
-  Vue.component('useless-machine', {
-    props: ['prefix', 'id', 'actual', 'desired', 'name', 'namespace'],
-    computed: {
-      checked: {
-        get() {
-          var state = this.actual
-          if (!this.actual) {
-            state = this.desired
-          }
-          return state === "On"
-        },
-        set(actual) {
-          this.$emit('update', { name: this.name, namespace: this.namespace, state: actual ? "On" : "Off" })
-        }
-      },
-      _id() {
-        return this.prefix + '-' + this.id
-      }
-    },
-    template: `
-<span class="switch">
-  <span class="switch-border1">
-		<span class="switch-border2">
-			<input :id="_id" type="checkbox" v-model="checked">
-			<label :for="_id"></label>
-			<span class="switch-top"></span>
-			<span class="switch-shadow"></span>
-			<span class="switch-handle"></span>
-			<span class="switch-handle-left"></span>
-			<span class="switch-handle-right"></span>
-			<span class="switch-handle-top"></span>
-			<span class="switch-handle-bottom"></span>
-			<span class="switch-handle-base"></span>
-			<span class="switch-led switch-led-green">
-				<span class="switch-led-border">
-					<span class="switch-led-light">
-						<span class="switch-led-glow"></span>
-					</span>
-				</span>
-			</span>
-			<span class="switch-led switch-led-red">
-				<span class="switch-led-border">
-					<span class="switch-led-light">
-						<span class="switch-led-glow"></span>
-					</span>
-				</span>
-			</span>
-		</span>
-	</span>
-</span>`
-  })
-
-  let ws
-
-  const app = new Vue({
-    el: '#app',
-    data: {
-      itemList: []
-    },
-    mounted() {
-      if (ws) {
-        return false
-      }
-      let wsurl = window.location.href
-      wsurl = wsurl.replace(/^http/, 'ws')
-      wsurl = wsurl.replace('operator', 'operatorws')
-      ws = new WebSocket(wsurl);
-      ws.onclose = evt => {
-        ws = null
-      }
-      ws.onmessage = evt => {
-        try {
-          const message = JSON.parse(evt.data)
-          this.itemList = message.items.sort((a, b) => a.metadata.creationTimestamp.localeCompare(b.metadata.creationTimestamp))
-        }
-        catch (err) {
-          console.error(err)
-        }
-      }
-      ws.onerror = evt => {
-        console.error(evt.data);
-      }
-    },
-
-    methods: {
-      update(state) {
-        if (ws) {
-          ws.send(JSON.stringify(state))
-        }
-      }
-    }
-  })
+  // The YAML the editors start with.
+  window.OPERATOR = { crdTemplate: {{.CRDTemplate}}, machineTemplate: {{.MachineTemplate}} };
 </script>
+<script src="css/operator.js"></script>
 {{end}}
 
 {{template "layout.html" .}}

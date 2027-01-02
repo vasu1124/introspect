@@ -33,7 +33,6 @@ on:
       - 'Makefile'
       - 'Dockerfile'
       - '!pkg/operator/useless/bin/**'
-      - '!pkg/operator/useless/config/**'
       - '!pkg/operator/useless/hack/**'
       - '!pkg/operator/useless/Dockerfile'
       - '!pkg/operator/useless/Makefile'

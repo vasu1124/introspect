@@ -1,0 +1,95 @@
+/*
+ * The operator's hand: reaches for a useless machine and flips its switch back.
+ * Drawn as an SVG in css/operator.js, inside .switch (see css/switch.css).
+ *
+ * All sizes are in em or SVG units (10 units = 1em), so the hand grows with the
+ * switch. The poses are angles of two joints, chosen so that the fingertip
+ * always touches the knob:
+ *
+ *                 wrist    finger
+ *   below knob    -15deg   -27deg   (the switch is off)
+ *   pushed up      -3deg    14deg   (the switch is on)
+ *
+ * To switch off, the whole drawing is mirrored: the finger pushes down.
+ *
+ * Phases: hand-away -> hand-reach -> hand-push -> hand-away
+ */
+.useless-machine .switch {
+  font-size: 8px;
+}
+
+.hand {
+  position: absolute;
+  left: calc(50% - 10em);
+  top: calc(50% - 20em);
+  width: 50em;
+  height: 40em;
+  z-index: 11; /* above the switch */
+  overflow: visible;
+  pointer-events: none; /* clicks go to the switch */
+}
+
+.hand-mirrored {
+  transform: scaleY(-1);
+}
+
+.hand-glove {
+  fill: #fff;
+  stroke: #1e1e1e;
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+/* Away: out of sight on the right, with the finger ready for the next time. */
+.hand-away .hand-glove {
+  transform: translateX(420px);
+  opacity: 0;
+  transition: transform 1s ease-in, opacity 0.2s 0.8s;
+}
+
+.hand-wrist {
+  transform: rotate(-15deg);
+}
+
+.hand-finger {
+  transform: rotate(-27deg);
+}
+
+/* While leaving, keep the finger as it is; bend it back when out of sight. */
+.hand-away .hand-wrist,
+.hand-away .hand-finger {
+  transition: transform 0s 1s;
+}
+
+/* Reach: notice the problem, move in, and get ready. */
+.hand-reach .hand-glove {
+  transition: transform 1.6s 0.8s ease-out, opacity 0.2s 0.8s;
+}
+
+.hand-reach .hand-finger {
+  animation: hand-wiggle 0.35s 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes hand-wiggle {
+  to {
+    transform: rotate(-36deg);
+  }
+}
+
+/* Push: as fast as the knob moves (0.2s, see .switch span). */
+.hand-push .hand-wrist {
+  transform: rotate(-3deg);
+  transition: transform 0.2s;
+}
+
+.hand-push .hand-finger {
+  transform: rotate(14deg);
+  transition: transform 0.2s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hand * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
