@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	gitVersion   = "1.4.0" // x-release-please-version
+	gitVersion   = "1.5.0" // x-release-please-version
 	gitCommit    = "dev"
 	gitTreeState = ""
 	buildDate    = "1970-01-01T00:00:00Z"
